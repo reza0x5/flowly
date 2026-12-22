@@ -4,3 +4,5 @@ pub mod handlers;
 pub mod response;
 pub mod routes;
 pub mod state;
+
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");

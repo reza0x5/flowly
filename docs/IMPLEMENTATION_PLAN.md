@@ -30,9 +30,9 @@ formatting, compilation, tests, and a summary before the next begins.
 
 | Phase | PRD milestone | Deliverable                                                        | Status |
 | ----- | ------------- | ------------------------------------------------------------------ | ------ |
-| 0     | M0 + M1       | Inspection, plan, skeleton, config validation, DB connectivity, health endpoint, response/error envelope, Astro dev proxy | Done, awaiting verification |
-| 1     | M2            | PostgreSQL schema migration: tables, constraints, FKs, indexes, trigger, migration tests | Next |
-| 2     | M3            | Registration, login, logout, `/auth/me`, Argon2id hashing, server-side sessions, CSRF protection, workspaces list/read/rename | Planned |
+| 0     | M0 + M1       | Inspection, plan, skeleton, config validation, DB connectivity, health endpoint, response/error envelope, Astro dev proxy | Done, accepted |
+| 1     | M2            | PostgreSQL schema migration: tables, constraints, FKs, indexes, trigger, migration tests, deployment prep | Implemented, awaiting review |
+| 2     | M3            | Registration, login, logout, `/auth/me`, Argon2id hashing, server-side sessions, CSRF protection, workspaces list/read/rename | Next (requires approval) |
 | 3     | M4            | Accounts and categories APIs: create, list, read, update, archive, derived balances, workspace authorization | Planned |
 | 4     | M5            | Transaction domain logic and APIs: income, expense, transfer, update, delete, filters, locking, concurrency | Planned |
 | 5     | M6            | Dashboard and report APIs with date-range validation and inclusive filtering | Planned |
@@ -44,13 +44,14 @@ formatting, compilation, tests, and a summary before the next begins.
 
 ### Backend (`backend/src/`)
 
-Already present (Phase 0):
+Already present (Phase 0, with Phase 1 updates):
 
-- `main.rs` — load `.env`, init tracing, validate config, connect pool, bind
-  listener, serve router with graceful shutdown.
-- `lib.rs` — exposes modules for integration tests.
+- `main.rs` — load `.env`, init tracing, validate config, connect pool, apply
+  pending SQLx migrations, bind listener, serve router with graceful shutdown.
+- `lib.rs` — exposes modules and the embedded `MIGRATOR`.
 - `config/mod.rs` — `Config`, `AppEnv`, `ConfigError`; pure `from_source` for
-  tests, `from_env` for runtime.
+  tests, `from_env` for runtime. Includes validated `APP_TIMEZONE`
+  (default `Asia/Jakarta`).
 - `state.rs` — `AppState { db: PgPool, config: Arc<Config> }`.
 - `response.rs` — `ApiResponse<T>` success envelope.
 - `errors/mod.rs` — `AppError` with status/code mapping and safe error body.
@@ -98,9 +99,16 @@ Added in later phases:
 
 ## 4. Database migrations
 
-Location: `backend/migrations/`, applied at startup with `sqlx::migrate!`
-(requires adding `migrate` + `macros` sqlx features and `uuid`, `chrono`).
-Forward-only; no automatic down migrations.
+Status: implemented in `backend/migrations/0001_initial_schema.sql` (Phase 1).
+Location: `backend/migrations/`, embedded as `flowly::MIGRATOR` with
+`sqlx::migrate!` and applied at startup before the listener binds. Forward-only;
+no automatic down migrations. Schema tests live in
+`backend/tests/database_schema.rs`.
+
+Verification (local PostgreSQL 17 via Docker): migration applied successfully to
+the empty local `flowly` database (`_sqlx_migrations` version 1, success), and
+isolated test databases pass all constraint/isolation/uniqueness/type/date
+tests.
 
 ### `0001_initial_schema.sql`
 
@@ -148,8 +156,10 @@ Forward-only; no automatic down migrations.
   CASCADE`, `token_hash TEXT NOT NULL UNIQUE`, `expires_at TIMESTAMPTZ NOT
   NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`, `last_seen_at
   TIMESTAMPTZ`, index `(user_id, expires_at)`.
-- Verification: apply migration to empty DB, inspect constraints/indexes, test
-  that invalid type/amount/cross-workspace/category-type rows are rejected.
+- Verification (done): apply migration to empty DB, re-run migrator
+  (idempotent), inspect constraints/indexes, test invalid type/amount/
+  cross-workspace/category-type rows, category uniqueness, archived reference
+  preservation, and DATE stability across database session timezones.
 
 ### Rollback / reset strategy
 
@@ -237,17 +247,25 @@ Common rules:
 
 ## 7. Configuration and commands
 
-- Environment variables, defaults, and validation: see `README.md` and
-  `.env.example` (all PRD §8.4 variables plus local Docker `POSTGRES_*` vars).
+- Environment variables, defaults, and validation: see `README.md`,
+  `.env.example`, and future-production `.env.production.example` (PRD §8.4
+  variables plus local Docker `POSTGRES_*` vars; `APP_TIMEZONE` defaults to
+  `Asia/Jakarta`).
 - `docker compose up -d db` — local PostgreSQL.
-- `cd backend && cargo run` — API on `APP_HOST:APP_PORT`.
-- `cd backend && cargo test` — unit + integration tests (needs PostgreSQL).
+- `cd backend && cargo run` — applies pending migrations and serves the API on
+  `APP_HOST:APP_PORT`.
+- `cd backend && cargo test` — unit + integration tests (needs PostgreSQL);
+  schema tests create/drop isolated temporary databases.
 - `cd backend && cargo fmt --check && cargo clippy --all-targets -- -D
   warnings`.
 - `cd frontend && npm install && npm run dev` — Astro with `/api` proxy.
 - `cd frontend && npm run build` — static output in `frontend/dist`.
-- Repo structure: `backend/` and `frontend/` are separate Git repositories; the
-  root holds PRD, docs, compose file, and `.env.example`.
+- `docker compose -f docker-compose.prod.yml --env-file .env.production config`
+  — validate future production Compose configuration (not deployed).
+- Repo structure: single root-level Git repository containing `PRD.md`,
+  `docs/`, `.env.example`, `.env.production.example`, `docker-compose.yml`,
+  `docker-compose.prod.yml`, `backend/` (with Dockerfile and migrations), and
+  `frontend/`.
 
 ## 8. Tests
 
@@ -255,27 +273,35 @@ Common rules:
   arithmetic, cash-flow calculation, transaction type/field validation,
   category type matching, transfer source/destination rules, date-range and
   amount validation; error envelope mapping.
-- **Integration tests** (real PostgreSQL; `#[sqlx::test]` isolated databases
-  with migrations):
-  - registration atomicity (user, Personal + Business workspaces,
-    memberships, seeded categories), duplicate email, default categories;
-  - login, logout, `/auth/me`, expired/revoked session rejection, cookie flags,
-    CSRF origin rejection;
-  - workspace isolation: Personal vs Business, other-user access, guessed UUIDs
-    → 404;
-  - account CRUD/archive and balance computation; category CRUD/archive,
-    type immutability, duplicate-name conflict;
-  - income/expense/transfer creation and effects; invalid category type;
-    insufficient balance; archived account/category rejection; cross-workspace
-    account/category IDs rejected;
-  - transaction update (including type changes), delete, insufficient-balance
-    reversal rejection;
-  - dashboard totals and defaults, report date filtering inclusivity,
-    transfers excluded from income/expense breakdowns;
-  - required financial cases A–H from PRD §10.3, including Case H concurrent
-    spending (at most one of two 80,000 expenses against a 100,000 balance
-    succeeds; final balance never negative);
-  - production static serving and API 404 behavior (M9).
+- **Integration tests** (real PostgreSQL):
+  - Phase 1 schema tests (done, `tests/database_schema.rs`): isolated temporary
+    databases; migration apply/idempotency; required tables/column types/
+    indexes/trigger; valid income/expense/transfer; invalid field combinations
+    and amounts; cross-workspace references; category type mismatch; active
+    category case-insensitive uniqueness and archived-name reuse; duplicate
+    email/workspace membership/session hash; session cascade; archived
+    account/category historical references; DATE stability across session
+    timezones.
+  - Future product integration tests (Phase 2+, not implemented yet):
+    - registration atomicity (user, Personal + Business workspaces,
+      memberships, seeded categories), duplicate email, default categories;
+    - login, logout, `/auth/me`, expired/revoked session rejection, cookie
+      flags, CSRF origin rejection;
+    - workspace isolation: Personal vs Business, other-user access, guessed
+      UUIDs → 404;
+    - account CRUD/archive and balance computation; category CRUD/archive,
+      type immutability, duplicate-name conflict;
+    - income/expense/transfer creation and effects; invalid category type;
+      insufficient balance; archived account/category rejection;
+      cross-workspace account/category IDs rejected;
+    - transaction update (including type changes), delete,
+      insufficient-balance reversal rejection;
+    - dashboard totals and defaults, report date filtering inclusivity,
+      transfers excluded from income/expense breakdowns;
+    - required financial cases A–H from PRD §10.3, including Case H
+      concurrent spending (at most one of two 80,000 expenses against a 100,000
+      balance succeeds; final balance never negative);
+    - production static serving and API 404 behavior (M9).
 - **Frontend tests** (Phase 7): login/registration validation, workspace
   switching resets state, transaction form fields change by type, loading/empty
   states, API error display, transaction filters, dashboard rendering from API
@@ -298,13 +324,19 @@ These follow PRD §0.1 rule 12 ("choose the safest minimal behavior"):
    create (plus id/created_at/updated_at returned). This matches PRD §6.7
    "Accept the same type-specific fields as create" and keeps balance
    validation unambiguous. `description` may be omitted/null.
-4. **CSRF strategy (Phase 2)**: `HttpOnly`, `SameSite=Lax` session cookie
-   (`Secure` when configured; required in production) plus a middleware that
-   rejects unsafe methods (`POST`, `PATCH`, `PUT`, `DELETE`) unless the
-   `Origin` header matches the request `Host` (and scheme in production).
-   Same-origin browser requests send `Origin`; cross-site requests are blocked
-   by browser policy and rejected server-side. Logout is idempotent (clears
-   cookie, revokes session if present) and CSRF-protected.
+4. **CSRF strategy (Phase 2, not implemented yet)**: `HttpOnly`,
+   `SameSite=Lax` session cookie (`Secure` required in production) plus
+   middleware that rejects unsafe methods (`POST`, `PATCH`, `PUT`, `DELETE`)
+   unless the request `Origin` header matches an explicitly configured
+   trusted-origin allowlist. Do not use a wildcard. Account for the Astro
+   development proxy: requests proxied from the dev frontend carry the dev
+   frontend origin (for example `http://localhost:4321`) while `/api` is
+   forwarded to Axum; production origins are configured explicitly for the
+   chosen deployed exposure. Session tokens are never exposed to frontend
+   JavaScript (not readable by JS and never placed in `localStorage`/
+   `sessionStorage`); only the cookie carries the raw token and only its
+   cryptographic hash is stored in `sessions.token_hash`. Logout is idempotent
+   (clears cookie, revokes session if present) and CSRF-protected.
 5. **Auth input rules**: name trimmed, 1–100 chars; email trimmed, lowercased,
    basic format check, max 255; password 8–128 chars. Invalid login always
    returns generic 401. Session token: 32 cryptographically random bytes
@@ -323,17 +355,22 @@ These follow PRD §0.1 rule 12 ("choose the safest minimal behavior"):
    `account_id` or transfer `from_account_id`/`to_account_id`; `category_id`
    matches income/expense only. `sort` accepts only
    `transaction_date_desc` (other values → 422).
-9. **Dashboard/report conventions**: server dates use UTC (`chrono::Utc`).
-   Dashboard defaults: missing `start_date` = first day of current UTC month;
-   missing `end_date` = current UTC date. `cash_flow_series` uses daily buckets
-   and the dashboard period is capped at 366 days (422 if larger). Recent
-   transactions limit is 5, ordered `transaction_date DESC, created_at DESC,
-   id DESC`. Reports require both dates; `group_by` defaults to `day`; max
-   range 366 days for `day`, 3660 days for `month`. Empty days are not
-   invented—series follows PRD table/series shape with buckets for each
-   day/month in range filled with zeros for charting. Balance breakdown
-   endpoints include archived categories by name (historical accuracy).
-   `total_balance` is a single value including all accounts.
+9. **Dashboard/report conventions**: calendar-date boundaries use
+   `APP_TIMEZONE`, which defaults to `Asia/Jakarta` (validated IANA timezone).
+   Transaction dates are timezone-less calendar dates (`DATE`,
+   `chrono::NaiveDate`, API `YYYY-MM-DD`) and must never shift through UTC
+   conversion. Dashboard defaults: missing `start_date` = first day of the
+   current month in `APP_TIMEZONE`; missing `end_date` = current calendar date
+   in `APP_TIMEZONE`. `cash_flow_series` uses daily buckets and the dashboard
+   period is capped at 366 days (422 if larger). Recent transactions limit is
+   5, ordered `transaction_date DESC, created_at DESC, id DESC`. Reports require
+   both dates; `group_by` defaults to `day`; max range 366 days for `day`, 3660
+   days for `month`. Empty days are not invented—series follows PRD table/series
+   shape with buckets for each day/month in range filled with zeros for
+   charting. Balance breakdown endpoints include archived categories by name
+   (historical accuracy). `total_balance` is a single value including all
+   accounts. `TIMESTAMPTZ` creation/update timestamps remain UTC instants and
+   are formatted for display using the application timezone policy.
 10. **Transactions filter list & detail shape**: transactions return type,
     amount, description, transaction_date, account/category/from/to IDs and
     display names, timestamps. Reports return `{period, buckets/categories,
@@ -353,3 +390,32 @@ These follow PRD §0.1 rule 12 ("choose the safest minimal behavior"):
 
 Any change to these decisions should be raised before the corresponding phase
 starts.
+
+## 10. Homelab deployment preparation (Phase 1, not deployed)
+
+Detailed runbook and remaining prerequisites: `docs/DEPLOYMENT.md`.
+
+- Development and production keep separate configuration: `.env` +
+  `docker-compose.yml` locally; `.env.production` (ignored by Git, created from
+  `.env.production.example`) + `docker-compose.prod.yml` on the future Ubuntu
+  Server.
+- `backend/Dockerfile` builds a single production image containing the Rust +
+  Axum backend and the static Astro build (`npm run build`), matching the PRD
+  production architecture where Axum serves both `/api/v1/*` and static files.
+- `docker-compose.prod.yml` defines internal `db` and `app` services on a
+  bridge network, PostgreSQL with persistent named volume `flowly_pgdata_prod`
+  and no published port, health checks, `restart: unless-stopped`, and
+  environment-based configuration. App publish address defaults to loopback;
+  no public exposure/reverse proxy/TLS/DNS is configured.
+- Frontend/backend communication: development retains the Astro `/api` proxy to
+  `BACKEND_URL`; production uses same-origin relative `/api/v1` requests, so no
+  localhost/dev IP is embedded in production code. A future split deployment
+  can add an explicit configurable API base prefix without changing routes.
+- Migrations: SQLx migrations are forward-only and applied on backend startup.
+  Use `pg_dump` custom-format backups and `pg_restore` for logical migration or
+  restore; never rely on copying an active Docker volume directory. Production
+  rollback strategy is backup + fix-forward migration.
+- No deployment, server IP/domain assumption, Cloudflare Tunnel, reverse proxy
+  configuration, DNS change, or public access is part of Phase 1. Full product
+  deployment remains blocked on later product phases and the prerequisites in
+  `docs/DEPLOYMENT.md`.

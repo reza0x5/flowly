@@ -1,6 +1,6 @@
 use std::{error::Error, sync::Arc, time::Duration};
 
-use flowly::{config::Config, routes, state::AppState};
+use flowly::{MIGRATOR, config::Config, routes, state::AppState};
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -24,6 +24,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .acquire_timeout(Duration::from_secs(5))
         .connect(&config.database_url)
         .await?;
+
+    MIGRATOR.run(&db).await?;
+    tracing::info!("database migrations applied");
 
     let listener = TcpListener::bind((config.host.as_str(), config.port)).await?;
     tracing::info!("Flowly API listening on http://{}", listener.local_addr()?);

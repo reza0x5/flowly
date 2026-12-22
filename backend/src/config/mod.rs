@@ -1,5 +1,5 @@
+use chrono_tz::Tz;
 use std::{fmt, net::IpAddr, path::PathBuf};
-
 use thiserror::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +27,7 @@ pub struct Config {
     pub session_ttl_hours: i64,
     pub session_cookie_secure: bool,
     pub frontend_dist_path: PathBuf,
+    pub app_timezone: Tz,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -142,6 +143,10 @@ impl Config {
 
         let frontend_dist_path = PathBuf::from(optional("FRONTEND_DIST_PATH", "../frontend/dist")?);
 
+        let app_timezone = optional("APP_TIMEZONE", "Asia/Jakarta")?
+            .parse::<Tz>()
+            .map_err(|_| ConfigError::invalid("APP_TIMEZONE", "must be a valid IANA timezone"))?;
+
         Ok(Self {
             app_env,
             host,
@@ -151,6 +156,7 @@ impl Config {
             session_ttl_hours,
             session_cookie_secure,
             frontend_dist_path,
+            app_timezone,
         })
     }
 }
@@ -183,6 +189,20 @@ mod tests {
         assert_eq!(config.session_ttl_hours, 168);
         assert!(!config.session_cookie_secure);
         assert_eq!(config.frontend_dist_path, PathBuf::from("../frontend/dist"));
+        assert_eq!(config.app_timezone, chrono_tz::Asia::Jakarta);
+    }
+
+    #[test]
+    fn rejects_invalid_timezone() {
+        let error = config_from(&[
+            ("DATABASE_URL", "postgres://localhost/flowly"),
+            ("APP_TIMEZONE", "Mars/Olympus"),
+        ])
+        .expect_err("invalid timezone");
+        assert_eq!(
+            error.to_string(),
+            "APP_TIMEZONE is invalid: must be a valid IANA timezone"
+        );
     }
 
     #[test]

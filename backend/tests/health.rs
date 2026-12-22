@@ -19,6 +19,7 @@ fn test_config() -> Config {
         session_ttl_hours: 168,
         session_cookie_secure: false,
         frontend_dist_path: "../frontend/dist".into(),
+        app_timezone: chrono_tz::Asia::Jakarta,
     }
 }
 
