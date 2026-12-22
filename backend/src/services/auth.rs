@@ -20,7 +20,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 /// Hash a password using Argon2id
 pub fn hash_password(password: &[u8]) -> Result<String, AppError> {
     let argon2 = Argon2::default();
-    let salt: [u8; 32] = rand::thread_rng().gen::<[u8; 32]>();
+    let salt: [u8; 32] = rand::thread_rng().r#gen::<[u8; 32]>();
     let password_hash = argon2
         .hash_password(password, &salt)
         .map_err(|e| {
@@ -311,7 +311,9 @@ pub async fn refresh(
         .map_err(|e| {
             tracing::error("DB error finding refreshed session: {}", e);
             AppError::Internal("Database error".to_string())
-        })
+        })?;
+}
+
 /// Log out a user by invalidating their session
 pub async fn logout(pool: &PgPool, token_hash: &str) -> Result<(), AppError> {
     let session = sessions::find_by_token_hash(pool, token_hash)

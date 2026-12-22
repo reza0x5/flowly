@@ -124,7 +124,7 @@ pub async fn login_handler(
     .fetch_optional(&state.db)
     .await
     .map_err(|e| {
-        tracing::error("DB error fetching user: {}", e);
+        tracing::error!("DB error fetching user: {}", e);
         AppError::Internal(e.to_string())
     })?;
 

@@ -5,7 +5,6 @@ use axum::{
     response::Response,
     BoxError,
 };
-use tower::Service;
 use std::sync::Arc;
 
 use crate::config::Config;

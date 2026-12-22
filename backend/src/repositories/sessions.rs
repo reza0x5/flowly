@@ -20,7 +20,7 @@ pub async fn create(
     .fetch_one(pool)
     .await
     .map_err(|e| {
-        tracing::error("DB error creating session: {}", e);
+        tracing::error!("DB error creating session: {}", e);
         AppError::Internal(e.to_string())
     })?;
     Ok(session)

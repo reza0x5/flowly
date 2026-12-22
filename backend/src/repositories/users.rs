@@ -12,7 +12,7 @@ pub async fn find_by_email(pool: &PgPool, email: &str) -> Result<Option<User>, A
     .fetch_optional(pool)
     .await
     .map_err(|e| {
-        tracing::error("DB error finding user by email: {}", e);
+        tracing::error!("DB error finding user by email: {}", e);
         AppError::Internal(e.to_string())
     })?;
     Ok(user)
@@ -37,7 +37,7 @@ pub async fn create(
         if e.to_string().contains("users_email_unique") {
             return AppError::Conflict(format!("Email already registered: {}", email));
         }
-        tracing::error("DB error creating user: {}", e);
+        tracing::error!("DB error creating user: {}", e);
         AppError::Internal(e.to_string())
     })?;
     Ok(user)

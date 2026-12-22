@@ -93,3 +93,14 @@ pub struct WorkspaceSummary {
     pub name: String,
     pub r#type: WorkspaceType,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct Category {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub name: String,
+    pub r#type: String,
+    pub is_active: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}

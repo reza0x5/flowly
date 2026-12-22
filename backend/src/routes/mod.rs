@@ -1,6 +1,6 @@
 use axum::{
     Router, http::Method, routing::{get, post}, middleware::from_fn,
-    body::Body, response::Response,
+    body::Body, BoxFuture, response::Response,
 };
 use tower_http::trace::TraceLayer;
 
@@ -9,15 +9,7 @@ use crate::{config::Config, handlers::auth::{register_handler, login_handler, me
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 
 pub fn router(state: AppState) -> Router {
-    // Capture state by moving it into the closure
-    let csrf_middleware = from_fn(move |request: axum::http::Request<Body>| {
-        let config = state.config.clone();
-        Box::pin(async move {
-            csrf_check_inner(&config, &request).await.unwrap_or_else(|err| {
-                err.into_response()
-            })
-        })
-    });
+    let csrf_middleware = from_fn(csrf_middleware_fn);
 
     Router::new()
         .nest("/api/v1", api_routes(&state, csrf_middleware))
@@ -25,12 +17,23 @@ pub fn router(state: AppState) -> Router {
         .layer(TraceLayer::new_for_http())
 }
 
+fn csrf_middleware_fn<B: Body>(
+    request: axum::http::Request<B>,
+    next: axum::middleware::Next<B>,
+) -> BoxFuture<Result<Response, Response>> {
+    let config = /* need config access */;
+    Box::pin(async move {
+        csrf_check_inner(&config, &request).await.unwrap_or_else(|err| {
+            err.into_response()
+        })
+    })
+}
+
 async fn csrf_check_inner(config: &Config, request: &axum::http::Request<Body>) -> Result<Response, (axum::http::StatusCode, axum::Json<serde_json::Value>)> {
     use axum::http::method::Method;
 
     let method = request.method().clone();
 
-    // Safe methods always pass through
     if method == Method::GET || method == Method::HEAD || method == Method::OPTIONS {
         return Ok(axum::response::Response::builder()
             .status(200)
@@ -38,7 +41,6 @@ async fn csrf_check_inner(config: &Config, request: &axum::http::Request<Body>) 
             .unwrap());
     }
 
-    // Unsafe methods: check Origin header
     let origin = request
         .headers()
         .get(axum::http::header::ORIGIN)
@@ -56,7 +58,6 @@ async fn csrf_check_inner(config: &Config, request: &axum::http::Request<Body>) 
         }
     }
 
-    // Origin not in trusted list - reject
     let body = serde_json::json!({
         "success": false,
         "error": {
