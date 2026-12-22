@@ -1,0 +1,292 @@
+use std::{fmt, net::IpAddr, path::PathBuf};
+
+use thiserror::Error;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppEnv {
+    Development,
+    Production,
+}
+
+impl fmt::Display for AppEnv {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Development => f.write_str("development"),
+            Self::Production => f.write_str("production"),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub app_env: AppEnv,
+    pub host: String,
+    pub port: u16,
+    pub database_url: String,
+    pub session_cookie_name: String,
+    pub session_ttl_hours: i64,
+    pub session_cookie_secure: bool,
+    pub frontend_dist_path: PathBuf,
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum ConfigError {
+    #[error("{0} is required")]
+    Missing(&'static str),
+    #[error("{key} is invalid: {reason}")]
+    Invalid { key: &'static str, reason: String },
+}
+
+impl ConfigError {
+    fn invalid(key: &'static str, reason: impl Into<String>) -> Self {
+        Self::Invalid {
+            key,
+            reason: reason.into(),
+        }
+    }
+}
+
+impl Config {
+    /// Loads and validates configuration from process environment variables.
+    /// Error messages never include configured values.
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_source(|key| std::env::var(key).ok())
+    }
+
+    fn from_source(get: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let required = |key: &'static str| -> Result<String, ConfigError> {
+            get(key)
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .ok_or(ConfigError::Missing(key))
+        };
+        let optional = |key: &'static str, default: &str| -> Result<String, ConfigError> {
+            match get(key) {
+                None => Ok(default.to_string()),
+                Some(value) => {
+                    let value = value.trim().to_string();
+                    if value.is_empty() {
+                        Err(ConfigError::invalid(key, "must not be empty"))
+                    } else {
+                        Ok(value)
+                    }
+                }
+            }
+        };
+
+        let app_env = match optional("APP_ENV", "development")?.as_str() {
+            "development" => AppEnv::Development,
+            "production" => AppEnv::Production,
+            _ => {
+                return Err(ConfigError::invalid(
+                    "APP_ENV",
+                    "must be development or production",
+                ));
+            }
+        };
+
+        let host = optional("APP_HOST", "127.0.0.1")?;
+        host.parse::<IpAddr>()
+            .map_err(|_| ConfigError::invalid("APP_HOST", "must be an IP address"))?;
+
+        let port = optional("APP_PORT", "8080")?
+            .parse::<u16>()
+            .ok()
+            .filter(|port| *port != 0)
+            .ok_or_else(|| ConfigError::invalid("APP_PORT", "must be a valid TCP port"))?;
+
+        let database_url = required("DATABASE_URL")?;
+        if !database_url.starts_with("postgres://") && !database_url.starts_with("postgresql://") {
+            return Err(ConfigError::invalid(
+                "DATABASE_URL",
+                "must be a postgres:// or postgresql:// URL",
+            ));
+        }
+
+        let session_cookie_name = optional("SESSION_COOKIE_NAME", "flowly_session")?;
+        if !session_cookie_name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return Err(ConfigError::invalid(
+                "SESSION_COOKIE_NAME",
+                "must contain only letters, digits, '_' or '-'",
+            ));
+        }
+
+        let session_ttl_hours = optional("SESSION_TTL_HOURS", "168")?
+            .parse::<i64>()
+            .ok()
+            .filter(|hours| *hours > 0)
+            .ok_or_else(|| {
+                ConfigError::invalid("SESSION_TTL_HOURS", "must be a positive integer")
+            })?;
+
+        let session_cookie_secure = match optional("SESSION_COOKIE_SECURE", "false")?.as_str() {
+            "true" => true,
+            "false" => false,
+            _ => {
+                return Err(ConfigError::invalid(
+                    "SESSION_COOKIE_SECURE",
+                    "must be true or false",
+                ));
+            }
+        };
+
+        if app_env == AppEnv::Production && !session_cookie_secure {
+            return Err(ConfigError::invalid(
+                "SESSION_COOKIE_SECURE",
+                "must be true when APP_ENV=production",
+            ));
+        }
+
+        let frontend_dist_path = PathBuf::from(optional("FRONTEND_DIST_PATH", "../frontend/dist")?);
+
+        Ok(Self {
+            app_env,
+            host,
+            port,
+            database_url,
+            session_cookie_name,
+            session_ttl_hours,
+            session_cookie_secure,
+            frontend_dist_path,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config_from(pairs: &[(&str, &str)]) -> Result<Config, ConfigError> {
+        Config::from_source(|key| {
+            pairs
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| value.to_string())
+        })
+    }
+
+    #[test]
+    fn applies_documented_defaults_when_only_database_url_is_set() {
+        let config = config_from(&[(
+            "DATABASE_URL",
+            "postgres://flowly:change-me@localhost/flowly",
+        )])
+        .expect("valid config");
+
+        assert_eq!(config.app_env, AppEnv::Development);
+        assert_eq!(config.host, "127.0.0.1");
+        assert_eq!(config.port, 8080);
+        assert_eq!(config.session_cookie_name, "flowly_session");
+        assert_eq!(config.session_ttl_hours, 168);
+        assert!(!config.session_cookie_secure);
+        assert_eq!(config.frontend_dist_path, PathBuf::from("../frontend/dist"));
+    }
+
+    #[test]
+    fn rejects_missing_database_url_without_echoing_values() {
+        let error = config_from(&[]).expect_err("missing database url");
+        assert_eq!(error, ConfigError::Missing("DATABASE_URL"));
+    }
+
+    #[test]
+    fn rejects_non_postgres_database_url() {
+        let error = config_from(&[("DATABASE_URL", "mysql://user:secret@localhost/db")])
+            .expect_err("invalid scheme");
+        assert_eq!(
+            error,
+            ConfigError::Invalid {
+                key: "DATABASE_URL",
+                reason: "must be a postgres:// or postgresql:// URL".to_string(),
+            }
+        );
+        assert!(!error.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn rejects_invalid_port_and_ttl() {
+        for value in ["0", "70000", "abc"] {
+            let error = config_from(&[
+                ("DATABASE_URL", "postgres://localhost/flowly"),
+                ("APP_PORT", value),
+            ])
+            .expect_err("invalid port");
+            assert_eq!(
+                error.to_string(),
+                "APP_PORT is invalid: must be a valid TCP port"
+            );
+        }
+
+        for value in ["0", "-1", "forever"] {
+            let error = config_from(&[
+                ("DATABASE_URL", "postgres://localhost/flowly"),
+                ("SESSION_TTL_HOURS", value),
+            ])
+            .expect_err("invalid ttl");
+            assert_eq!(
+                error.to_string(),
+                "SESSION_TTL_HOURS is invalid: must be a positive integer"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_environment_and_non_boolean_cookie_flag() {
+        let error = config_from(&[
+            ("DATABASE_URL", "postgres://localhost/flowly"),
+            ("APP_ENV", "staging"),
+        ])
+        .expect_err("invalid env");
+        assert_eq!(
+            error.to_string(),
+            "APP_ENV is invalid: must be development or production"
+        );
+
+        let error = config_from(&[
+            ("DATABASE_URL", "postgres://localhost/flowly"),
+            ("SESSION_COOKIE_SECURE", "yes"),
+        ])
+        .expect_err("invalid bool");
+        assert_eq!(
+            error.to_string(),
+            "SESSION_COOKIE_SECURE is invalid: must be true or false"
+        );
+    }
+
+    #[test]
+    fn production_requires_secure_cookie() {
+        let insecure = config_from(&[
+            ("DATABASE_URL", "postgres://localhost/flowly"),
+            ("APP_ENV", "production"),
+        ])
+        .expect_err("insecure production cookie");
+        assert_eq!(
+            insecure.to_string(),
+            "SESSION_COOKIE_SECURE is invalid: must be true when APP_ENV=production"
+        );
+
+        let secure = config_from(&[
+            ("DATABASE_URL", "postgres://localhost/flowly"),
+            ("APP_ENV", "production"),
+            ("SESSION_COOKIE_SECURE", "true"),
+        ])
+        .expect("valid production config");
+        assert_eq!(secure.app_env, AppEnv::Production);
+        assert!(secure.session_cookie_secure);
+    }
+
+    #[test]
+    fn rejects_empty_optional_values_instead_of_silently_defaulting() {
+        let error = config_from(&[
+            ("DATABASE_URL", "postgres://localhost/flowly"),
+            ("SESSION_COOKIE_NAME", ""),
+        ])
+        .expect_err("empty cookie name");
+        assert_eq!(
+            error.to_string(),
+            "SESSION_COOKIE_NAME is invalid: must not be empty"
+        );
+    }
+}
