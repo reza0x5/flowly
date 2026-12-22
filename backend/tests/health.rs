@@ -20,6 +20,7 @@ fn test_config() -> Config {
         session_cookie_secure: false,
         frontend_dist_path: "../frontend/dist".into(),
         app_timezone: chrono_tz::Asia::Jakarta,
+        trusted_origins: vec!["http://localhost:4321".to_string(), "http://127.0.0.1:4321".to_string()],
     }
 }
 

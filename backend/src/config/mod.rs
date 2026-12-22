@@ -28,6 +28,7 @@ pub struct Config {
     pub session_cookie_secure: bool,
     pub frontend_dist_path: PathBuf,
     pub app_timezone: Tz,
+    pub trusted_origins: Vec<String>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -147,7 +148,58 @@ impl Config {
             .parse::<Tz>()
             .map_err(|_| ConfigError::invalid("APP_TIMEZONE", "must be a valid IANA timezone"))?;
 
-        Ok(Self {
+        let trusted_origins_str = required("TRUSTED_ORIGINS")?;
+        // Validate: comma-separated, each origin normalized lowercase scheme/host,
+        // optional valid port, no path/query/fragment/wildcard/userinfo/trailing slash.
+        let mut validated = Vec::new();
+        for origin in trusted_origins_str.split(',') {
+            let origin = origin.trim();
+            if origin.is_empty() {
+                return Err(ConfigError::invalid(
+                    "TRUSTED_ORIGINS",
+                    "must contain at least one non-empty origin",
+                ));
+            }
+            let lowered = origin.to_lowercase();
+            // Reject wildcards, userinfo, paths (beyond authority), queries, fragments
+            // Allow: scheme://host[:port] or bare host[:port]
+            // Check for disallowed characters in the full string
+            if lowered.contains('*')
+                || lowered.contains('{')
+                || lowered.contains('}')
+                || lowered.contains('@')
+            {
+                return Err(ConfigError::invalid(
+                    "TRUSTED_ORIGINS",
+                    "must not contain wildcards or userinfo",
+                ));
+            }
+            // After stripping scheme, the remainder must not contain / ? #
+            let remainder = if lowered.starts_with("http://") {
+                &lowered[7..]
+            } else if lowered.starts_with("https://") {
+                &lowered[8..]
+            } else {
+                // Bare host - allow everything except ? # @
+                &lowered[..]
+            };
+            if remainder.contains('/') || remainder.contains('?') || remainder.contains('#') {
+                return Err(ConfigError::invalid(
+                    "TRUSTED_ORIGINS",
+                    "must not contain paths, queries, or fragments",
+                ));
+            }
+            validated.push(lowered);
+        }
+        // Require at least one origin
+        if validated.is_empty() {
+            return Err(ConfigError::invalid(
+                "TRUSTED_ORIGINS",
+                "must contain at least one non-empty origin",
+            ));
+        }
+
+        let config = Self {
             app_env,
             host,
             port,
@@ -157,7 +209,22 @@ impl Config {
             session_cookie_secure,
             frontend_dist_path,
             app_timezone,
-        })
+            trusted_origins: validated.into_iter().collect(),
+        };
+
+        // Production requires https:// origins
+        if config.app_env == AppEnv::Production {
+            for origin in &config.trusted_origins {
+                if !origin.starts_with("https://") {
+                    return Err(ConfigError::invalid(
+                        "TRUSTED_ORIGINS",
+                        "production requires https:// origins",
+                    ));
+                }
+            }
+        }
+
+        Ok(config)
     }
 }
 
@@ -176,10 +243,10 @@ mod tests {
 
     #[test]
     fn applies_documented_defaults_when_only_database_url_is_set() {
-        let config = config_from(&[(
-            "DATABASE_URL",
-            "postgres://flowly:change-me@localhost/flowly",
-        )])
+        let config = config_from(&[
+            ("DATABASE_URL", "postgres://flowly:change-me@localhost/flowly"),
+            ("TRUSTED_ORIGINS", "http://localhost:4321,http://127.0.0.1:4321"),
+        ])
         .expect("valid config");
 
         assert_eq!(config.app_env, AppEnv::Development);
@@ -190,6 +257,7 @@ mod tests {
         assert!(!config.session_cookie_secure);
         assert_eq!(config.frontend_dist_path, PathBuf::from("../frontend/dist"));
         assert_eq!(config.app_timezone, chrono_tz::Asia::Jakarta);
+        assert_eq!(config.trusted_origins.len(), 2);
     }
 
     #[test]
@@ -280,6 +348,7 @@ mod tests {
         let insecure = config_from(&[
             ("DATABASE_URL", "postgres://localhost/flowly"),
             ("APP_ENV", "production"),
+            ("TRUSTED_ORIGINS", "https://example.com"),
         ])
         .expect_err("insecure production cookie");
         assert_eq!(
@@ -291,6 +360,7 @@ mod tests {
             ("DATABASE_URL", "postgres://localhost/flowly"),
             ("APP_ENV", "production"),
             ("SESSION_COOKIE_SECURE", "true"),
+            ("TRUSTED_ORIGINS", "https://example.com"),
         ])
         .expect("valid production config");
         assert_eq!(secure.app_env, AppEnv::Production);
@@ -307,6 +377,86 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "SESSION_COOKIE_NAME is invalid: must not be empty"
+        );
+    }
+
+    #[test]
+    fn validates_trusted_origins_nonempty() {
+        let error = config_from(&[
+            ("DATABASE_URL", "postgres://localhost/flowly"),
+            ("TRUSTED_ORIGINS", ""),
+        ])
+        .expect_err("empty trusted origins");
+        assert_eq!(
+            error.to_string(),
+            "TRUSTED_ORIGINS is required"
+        );
+    }
+
+    #[test]
+    fn validates_trusted_origins_production_requires_https() {
+        let error = config_from(&[
+            ("DATABASE_URL", "postgres://localhost/flowly"),
+            ("APP_ENV", "production"),
+            ("SESSION_COOKIE_SECURE", "true"),
+            ("TRUSTED_ORIGINS", "http://localhost:4321"),
+        ])
+        .expect_err("prod must require https");
+        assert_eq!(
+            error.to_string(),
+            "TRUSTED_ORIGINS is invalid: production requires https:// origins"
+        );
+    }
+
+    #[test]
+    fn validates_trusted_origins_dev_allows_http() {
+        let config = config_from(&[
+            ("DATABASE_URL", "postgres://localhost/flowly"),
+            ("APP_ENV", "development"),
+            ("TRUSTED_ORIGINS", "http://localhost:4321,http://127.0.0.1:4321"),
+        ])
+        .expect("dev trusted origins valid");
+        assert_eq!(config.trusted_origins.len(), 2);
+        assert!(config.trusted_origins.contains(&"http://localhost:4321".to_string()));
+        assert!(config.trusted_origins.contains(&"http://127.0.0.1:4321".to_string()));
+    }
+
+    #[test]
+    fn validates_trusted_origins_rejects_wildcards() {
+        let error = config_from(&[
+            ("DATABASE_URL", "postgres://localhost/flowly"),
+            ("TRUSTED_ORIGINS", "http://localhost:4321,*"),
+        ])
+        .expect_err("wildcards rejected");
+        assert_eq!(
+            error.to_string(),
+            "TRUSTED_ORIGINS is invalid: must not contain wildcards or userinfo"
+        );
+    }
+
+    #[test]
+    fn validates_trusted_origins_rejects_paths() {
+        let error = config_from(&[
+            ("DATABASE_URL", "postgres://localhost/flowly"),
+            ("TRUSTED_ORIGINS", "http://localhost:4321/path"),
+        ])
+        .expect_err("paths rejected");
+        assert_eq!(
+            error.to_string(),
+            "TRUSTED_ORIGINS is invalid: must not contain paths, queries, or fragments"
+        );
+    }
+
+    #[test]
+    fn validates_trusted_origins_rejects_userinfo() {
+        let error = config_from(&[
+            ("DATABASE_URL", "postgres://localhost/flowly"),
+            ("TRUSTED_ORIGINS", "http://user@localhost:4321"),
+        ])
+        .expect_err("userinfo rejected");
+        assert_eq!(
+            error.to_string(),
+            "TRUSTED_ORIGINS is invalid: must not contain wildcards or userinfo"
         );
     }
 }
