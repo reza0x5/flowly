@@ -1,278 +1,56 @@
 # Flowly
 
-Flowly is a personal and small-business cash-flow management web application.
-It keeps Personal and Business financial contexts separate, records income,
-expenses, and transfers, and derives account balances and reports from
-transaction history.
+[English](README.en.md)
 
-- Product scope, decisions, and roadmap: [`docs/PLAN.md`](docs/PLAN.md)
-- Backend audit and open findings: [`docs/AUDIT.md`](docs/AUDIT.md)
-- Install on your own server (Indonesian): [`docs/INSTALL.md`](docs/INSTALL.md)
+Catat uang pribadi dan uang usaha di satu tempat, tanpa tercampur. Flowly berjalan di server Anda sendiri.
 
-**Current status:** usable and self-hostable with Docker Compose. There is no
-versioned release or prebuilt image yet (stage 5 of the plan).
+![Tampilan Flowly di HP: ringkasan, hutang, dan catat transaksi](docs/images/flowly.png)
 
-## Stack
+Buka Flowly untuk melihat berapa uang Anda, di mana letaknya, dan paling banyak habis untuk apa bulan ini. Tampilannya dibuat untuk HP lebih dulu, karena pengeluaran paling gampang dicatat saat baru terjadi.
 
-| Layer     | Technology                                                       |
-| --------- | ---------------------------------------------------------------- |
-| Backend   | Rust (edition 2024), Axum, Tokio, SQLx, PostgreSQL               |
-| Frontend  | Astro (static output), HTML, CSS, lightweight JS                 |
-| Database  | PostgreSQL 17 (local Docker container), UUID keys                |
-| Money     | Integer IDR stored as `BIGINT` / Rust `i64`                      |
-| Timezone  | Default `Asia/Jakarta` (`APP_TIMEZONE`), calendar-date safe dates |
-| Migration | SQLx migrations (`backend/migrations/`) applied at startup       |
+## Isinya
 
-## Prerequisites
+- Ruang Pribadi dan Usaha dengan akun, kategori, dan laporan masing-masing
+- Pemasukan, pengeluaran, dan transfer antar akun, dengan saldo yang selalu dihitung dari riwayatnya
+- Hutang dan cicilan bulanan, lengkap dengan sisa, jatuh tempo, dan tunggakan
+- Ringkasan per bulan atau per tahun
+- Unduhan CSV yang bisa dibuka di Excel
+- Mode gelap
 
-Verified with the versions below; newer compatible versions are fine.
+Flowly hanya mengenal rupiah dan tidak terhubung ke bank. Budget, transaksi berulang, dan piutang belum tersedia.
 
-- Rust 1.100.1 and Cargo (`rustc --version`)
-- Node.js 24.17.0 and npm 11.13.0 (Astro requires Node `>=22.23.4`)
-- Docker 29.10.2 with Docker Compose v5.8.1
-- `curl` for quick API checks
+## Pasang
 
-No system PostgreSQL client is required for local development; PostgreSQL runs
-in Docker.
-
-## Local setup
-
-1. Create your local environment file (never commit `.env`):
-
-   ```sh
-   cp .env.example .env
-   ```
-
-2. Start PostgreSQL:
-
-   ```sh
-   docker compose up -d db
-   docker compose ps   # wait for "healthy"
-   ```
-
-3. Run the backend API from `backend/`:
-
-   ```sh
-   cd backend
-   cargo run
-   ```
-
-   The backend loads `.env` from the repository root (or process environment),
-   validates all configuration, applies pending SQLx migrations, and then
-   starts listening. Check it:
-
-   ```sh
-   curl http://127.0.0.1:8080/api/v1/health
-   # {"success":true,"data":{"status":"ok","database":"ok"}}
-   ```
-
-4. Run the Astro dev server from `frontend/`:
-
-   ```sh
-   cd frontend
-   npm install
-   npm run dev
-   ```
-
-   Astro serves the UI at <http://localhost:4321> and proxies `/api/*` to
-   `BACKEND_URL` (default `http://127.0.0.1:8080`), so no CORS setup is needed.
-   Verify the proxy with `curl http://localhost:4321/api/v1/health`.
-
-To stop the local database: `docker compose down` (add `-v` to delete local
-data). Local data lives in the `flowly_pgdata` Docker volume.
-
-## Configuration
-
-All variables are read from the process environment, falling back to `.env`.
-Placeholders are in [`.env.example`](.env.example); a separate production
-template is in [`.env.production.example`](.env.production.example). Startup
-fails with a clear error (never echoing secret values) if configuration is
-invalid.
-
-| Variable                | Default             | Notes                                                                   |
-| ----------------------- | ------------------- | ----------------------------------------------------------------------- |
-| `APP_ENV`               | `development`       | `development` or `production`                                           |
-| `APP_HOST`              | `127.0.0.1`         | Must be an IP address                                                   |
-| `APP_PORT`              | `8080`              | Valid non-zero TCP port                                                 |
-| `APP_TIMEZONE`          | `Asia/Jakarta`      | Valid IANA timezone used for calendar-date defaults/display policy      |
-| `DATABASE_URL`          | required            | `postgres://` or `postgresql://` connection URL                         |
-| `SESSION_COOKIE_NAME`   | `flowly_session`    | Letters, digits, `_`, `-` only                                          |
-| `SESSION_TTL_HOURS`     | `168`               | Positive integer                                                        |
-| `SESSION_COOKIE_SECURE` | see notes           | Defaults to `true` in production, `false` otherwise                     |
-| `TRUSTED_ORIGINS`       | required            | Comma-separated browser origins; production requires `https://`         |
-| `ALLOW_INSECURE_HTTP`   | `false`             | Lets production run over plain HTTP on a private network                |
-| `ALLOW_REGISTRATION`    | `false`             | When `false`, only the first user can register                          |
-| `FRONTEND_DIST_PATH`    | `../frontend/dist`  | Astro build output served by Axum                         |
-| `POSTGRES_USER`         | `flowly`            | Local Docker PostgreSQL only; keep in sync with `DATABASE_URL`          |
-| `POSTGRES_PASSWORD`     | `change-me`         | Local Docker PostgreSQL only; keep in sync with `DATABASE_URL`          |
-| `POSTGRES_DB`           | `flowly`            | Local Docker PostgreSQL only; keep in sync with `DATABASE_URL`          |
-
-`BACKEND_URL` (default `http://127.0.0.1:8080`) is an optional Astro dev-server
-variable for the `/api` proxy target. `RUST_LOG` optionally overrides the
-backend tracing filter.
-
-## Database and migrations
-
-- Migrations live in `backend/migrations/` and are embedded with
-  `sqlx::migrate!("./migrations")` as `flowly::MIGRATOR`.
-- Pending migrations run automatically when the backend starts, before it
-  begins listening. Migrations are forward-only; no down migrations are
-  shipped.
-- Local reset during development: `docker compose down -v` and start the
-  database/backend again. In deployed environments, take a backup first and fix
-  forward with a new migration.
-- Schema tests in `backend/tests/database_schema.rs` create isolated temporary
-  databases from `DATABASE_URL`, apply all migrations, and verify constraints,
-  indexes, isolation, category uniqueness, invalid transaction shapes, and
-  date stability. They clean up the temporary databases.
-
-`0001_initial_schema.sql` creates:
-
-- `users`, `workspaces`, `workspace_members`
-- `accounts`, `categories`, `transactions`
-- `sessions`
-
-Key integrity rules enforced by the schema:
-
-- UUID primary keys via `gen_random_uuid()`.
-- Money as `BIGINT`: `accounts.opening_balance >= 0`,
-  `transactions.amount > 0`; no floating-point monetary columns.
-- Workspace isolation via composite unique keys `(workspace_id, id)` on
-  `accounts` and `categories`, plus composite foreign keys from
-  `transactions` so cross-workspace account/category references are rejected.
-- Transaction type/field checks for `income`, `expense`, and `transfer`
-  (including `from_account_id <> to_account_id`), plus a `BEFORE INSERT OR
-  UPDATE` trigger requiring income/expense category types to match the
-  transaction type.
-- Active category names are case-insensitively unique per workspace and type
-  via a partial unique index on `(workspace_id, type, lower(name)) WHERE
-  is_active`; archived names remain reusable. Archived accounts and categories
-  keep their historical references.
-- `transactions.transaction_date` is PostgreSQL `DATE`; timestamps are
-  `TIMESTAMPTZ` instants.
-- `sessions.token_hash` is unique; only hashed session tokens are stored (raw
-  tokens are never persisted).
-- Indexes for workspace members, account/category filters, transaction date
-  listings, transfer lookups, and session expiry.
-
-## Timezone and date handling
-
-- The default application timezone is `Asia/Jakarta`, configured through
-  `APP_TIMEZONE` (validated IANA timezone; default when unset).
-- Transaction dates are calendar dates stored as PostgreSQL `DATE` and exposed
-  as `YYYY-MM-DD` strings. They carry no timezone and must not be shifted by
-  UTC conversion:
-  - Rust uses `chrono::NaiveDate` for transaction/calendar dates; date-range
-    and "current month"/"today" defaults will be computed from the current
-    instant in `APP_TIMEZONE`, not UTC.
-  - PostgreSQL stores `transaction_date` as `DATE` and timestamps as
-    `TIMESTAMPTZ` instants; business date defaults must not rely on SQL
-    `CURRENT_DATE` under an unknown session timezone.
-  - Astro treats API date strings as plain calendar dates and must not parse
-    `YYYY-MM-DD` into UTC-shifted `Date` values for display or filtering.
-- Dashboard and report date-range boundaries use inclusive
-  `start_date`/`end_date` comparisons on `transaction_date`.
-- The Phase 1 schema tests verify that a stored date such as `2026-12-31`
-  remains exactly `2026-12-31` under `UTC`, `Asia/Jakarta`, and
-  `America/New_York` database sessions.
-
-Calendar-date defaulting for dashboard/report endpoints is implemented with
-Phase 5; the timezone configuration and schema are already prepared for it.
-
-## API conventions
-
-Base path: `/api/v1`. JSON request/response bodies, server-side session cookies
-from Phase 2, UUID identifiers, `YYYY-MM-DD` dates, integer IDR amounts.
-
-Success:
-
-```json
-{ "success": true, "data": {}, "message": "Optional message" }
-```
-
-Error (no stack traces, SQL, secrets, or internal details):
-
-```json
-{
-  "success": false,
-  "error": {
-    "code": "VALIDATION_ERROR",
-    "message": "The request is invalid",
-    "details": {}
-  }
-}
-```
-
-| HTTP status | Error code            | Use                                              |
-| ----------- | --------------------- | ------------------------------------------------ |
-| 400         | `BAD_REQUEST`         | Malformed request                                |
-| 401         | `UNAUTHORIZED`        | Missing or invalid authentication                |
-| 403         | `FORBIDDEN`           | Authenticated but not authorized                 |
-| 404         | `NOT_FOUND`           | Missing resource or outside authorized scope     |
-| 409         | `CONFLICT`            | Conflicts such as duplicate email / category name |
-| 422         | `VALIDATION_ERROR`    | Valid JSON but business-rule validation failed   |
-| 500         | `INTERNAL_ERROR`      | Unexpected server error                          |
-| 503         | `SERVICE_UNAVAILABLE` | Dependency (database) unavailable                |
-
-Implemented endpoints: `POST /api/v1/auth/register`,
-`POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`,
-and `GET /api/v1/health` (checks database connectivity;
-returns 503 with the error envelope if unreachable). Request bodies are capped
-at 1 MiB.
-
-## Authentication and CSRF
-
-- Session cookies are `HttpOnly` and `SameSite=Lax`; `Secure` is required in
-  production (already enforced by configuration validation).
-- Unsafe methods (`POST`, `PATCH`, `PUT`, `DELETE`) validate the request
-  `Origin` header against an explicitly configured trusted-origin allowlist.
-- The Astro development proxy is accounted for: the browser's origin is the
-  Astro dev origin (for example `http://localhost:4321`), while the proxy
-  forwards `/api` to the backend. Production origins are configured explicitly
-  for the deployed hostname/strategy. No wildcard origin is used.
-- Session tokens are never exposed to frontend JavaScript or stored in
-  `localStorage`/`sessionStorage`; the raw token exists only in the cookie.
-- Only a cryptographic hash of each session token is stored in
-  `sessions.token_hash` (unique); the raw token is never stored in the
-  database.
-- Passwords use Argon2id hashing, and session tokens come from a
-  cryptographically secure random generator.
-
-`TRUSTED_ORIGINS` is required at startup; unsafe requests from any other origin
-receive `403 CSRF_INVALID`.
-
-## Commands
-
-### Backend (`backend/`)
+Anda butuh server Linux dengan Git, Docker, dan Docker Compose.
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test          # requires PostgreSQL running and DATABASE_URL configured
-cargo run           # validates config, applies migrations, serves API
+git clone https://github.com/reza0x5/flowly.git
+cd flowly
+cp .env.production.example .env
 ```
 
-### Frontend (`frontend/`)
+Isi `POSTGRES_PASSWORD` dan `FLOWLY_URL` di `.env`, lalu jalankan:
 
 ```sh
-npm run dev
-npm run build
-npm run preview
+docker compose up -d --wait
 ```
 
-When starting the Astro dev server in the background, use
-`npx astro dev --background` and manage it with `npx astro dev status`,
-`npx astro dev logs`, and `npx astro dev stop`.
+Buka alamatnya dan segera buat akun. Pendaftar pertama menjadi pemilik, dan setelah itu pendaftaran ditutup.
 
-### Database (repository root)
+[Panduan lengkap](docs/INSTALL.md) menjelaskan akses lewat Cloudflare Tunnel, Tailscale, domain sendiri, atau jaringan rumah. Cara update, backup, dan reset password juga ada di sana.
 
-```sh
-docker compose up -d db
-docker compose ps
-docker compose down       # keep data
-docker compose down -v    # delete local data volume
-```
+## Privasi
 
-## License
+Data Anda tersimpan di server Anda. Flowly tidak memakai analitik, dan halamannya tidak memuat apa pun dari server lain.
 
-Flowly is licensed under the [GNU AGPL v3.0](LICENSE).
+Isi database tidak dienkripsi, jadi orang yang menguasai server bisa membacanya. Simpan file backup dengan hati-hati.
+
+## Ikut mengembangkan
+
+Flowly ditulis dengan Rust, Astro, dan PostgreSQL. Mulai dari [CONTRIBUTING.md](CONTRIBUTING.md). Arah dan batasan project ada di [docs/PLAN.md](docs/PLAN.md), sedangkan perubahan tiap versi ada di [CHANGELOG.md](CHANGELOG.md).
+
+Menemukan celah keamanan? Laporkan secara tertutup lewat [SECURITY.md](SECURITY.md).
+
+## Lisensi
+
+[AGPL-3.0](LICENSE). Anda bebas memakai dan mengubah Flowly. Kalau versi yang Anda ubah dipakai orang lain lewat jaringan, sediakan juga kode sumbernya untuk mereka.

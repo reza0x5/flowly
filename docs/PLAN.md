@@ -130,7 +130,9 @@ Panduannya di [`INSTALL.md`](INSTALL.md).
 
 Selesai kalau pemasangan dari nol dengan file Compose berhasil, dan restore backup benar-benar dicoba.
 
-### 5. Rilis publik
+### 5. Rilis publik: siap dirilis
+
+Mulai dari 0.1.0 sebagai masa uji coba; 1.0.0 menyusul setelah sekitar sebulan dipakai.
 
 - Image Docker siap pakai untuk amd64 dan arm64, dengan nomor versi.
 - README Indonesia dan Inggris: pasang, update, backup, dan HTTPS.
