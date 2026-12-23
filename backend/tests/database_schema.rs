@@ -235,6 +235,7 @@ async fn migrations_apply_cleanly_and_create_expected_schema() {
         "_sqlx_migrations",
         "accounts",
         "categories",
+        "debts",
         "sessions",
         "transactions",
         "users",

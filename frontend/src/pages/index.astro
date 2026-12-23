@@ -1,11 +1,183 @@
 ---
-import Welcome from '../components/Welcome.astro';
-import Layout from '../layouts/Layout.astro';
-
-// Welcome to Astro! Wondering what to do next? Check out the Astro documentation at https://docs.astro.build
-// Don't want to use any of this? Delete everything in this file, the `assets`, `components`, and `layouts` directories, and start fresh.
+import App from '../layouts/App.astro';
 ---
 
-<Layout>
-	<Welcome />
-</Layout>
+<App title="Ringkasan">
+  <script>
+    import { api, type Summary, type TransactionPage } from '../lib/api';
+    import { refresh, startPage } from '../lib/app';
+    import { h } from '../lib/dom';
+    import { ACCOUNT_TYPES, openAccount, openTransaction } from '../lib/editors';
+    import { formatDate, periodRange, rupiah, type Unit } from '../lib/format';
+    import { byDueDate, cashFlowChart, categoryBars, dueStatus, transactionRow } from '../lib/views';
+
+    let unit: Unit = 'month';
+    let offset = 0;
+
+    function periodControls(start: string) {
+      const label =
+        unit === 'month'
+          ? formatDate(start, { month: 'long', year: 'numeric' })
+          : formatDate(start, { year: 'numeric' });
+      const step = (by: number) => () => {
+        offset += by;
+        void refresh();
+      };
+      const choose = (value: Unit, text: string) =>
+        h(
+          'label',
+          {},
+          h('input', {
+            type: 'radio',
+            name: 'unit',
+            checked: unit === value,
+            onchange: () => {
+              unit = value;
+              offset = 0;
+              void refresh();
+            },
+          }),
+          h('span', {}, text),
+        );
+      return h(
+        'div',
+        { class: 'period' },
+        h('button', { type: 'button', class: 'btn', 'aria-label': 'Periode sebelumnya', onclick: step(-1) }, '‹'),
+        h('h2', { 'aria-live': 'polite' }, label),
+        h('button', { type: 'button', class: 'btn', 'aria-label': 'Periode berikutnya', onclick: step(1) }, '›'),
+        h(
+          'div',
+          { class: 'segment', role: 'radiogroup', 'aria-label': 'Rentang' },
+          choose('month', 'Bulan'),
+          choose('year', 'Tahun'),
+        ),
+      );
+    }
+
+    startPage({
+      onSwitch: () => (offset = 0),
+      load: async (context) => {
+        const { base, accounts, debts } = context;
+        const { start, end } = periodRange(unit, offset, new Date());
+        const [summary, recent] = await Promise.all([
+          api<Summary>('GET', `${base}/summary?start=${start}&end=${end}`),
+          api<TransactionPage>('GET', `${base}/transactions?limit=5`),
+        ]);
+
+        const heading = h('h1', { class: 'sr-only' }, 'Ringkasan');
+        if (!accounts.length) {
+          return [
+            heading,
+            h(
+              'section',
+              { class: 'empty' },
+              h('h2', {}, 'Mulai dari satu akun'),
+              h('p', {}, 'Akun adalah tempat uang disimpan, misalnya dompet, rekening bank, atau e-wallet. Isi saldonya sekarang, lalu catat transaksi pertama.'),
+              h('button', { type: 'button', class: 'btn primary', onclick: () => openAccount(context) }, 'Tambah akun'),
+            ),
+          ];
+        }
+
+        const link = (id: string) => `/transactions?category_id=${id}&start=${start}&end=${end}`;
+        const active = accounts.filter((a) => a.is_active);
+        const archived = accounts.filter((a) => !a.is_active);
+        const archivedBalance = archived.reduce((sum, a) => sum + a.balance, 0);
+        const debtLeft = debts.reduce((sum, d) => sum + d.remaining, 0);
+        const upcoming = debts.filter((d) => d.next_due_date).sort(byDueDate).slice(0, 3);
+        const figure = (label: string, value: number, tone = '') =>
+          h('div', {}, h('dt', { class: tone && `key ${tone}` }, label), h('dd', { class: 'num' }, rupiah(value)));
+
+        return [
+          heading,
+          h(
+            'section',
+            { class: 'balance' },
+            h('p', {}, 'Total saldo'),
+            h('p', { class: 'balance-figure num' }, rupiah(summary.total_balance)),
+            debtLeft > 0 && h('p', {}, h('a', { href: '/debts' }, 'Sisa hutang ', h('span', { class: 'num' }, rupiah(debtLeft)))),
+          ),
+          upcoming.length > 0 &&
+            h(
+              'section',
+              {},
+              h('h2', {}, 'Tagihan terdekat'),
+              h(
+                'ul',
+                { class: 'rows' },
+                ...upcoming.map((d) =>
+                  h(
+                    'li',
+                    { class: 'row static' },
+                    h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, d.name), h('span', { class: 'num' }, rupiah(d.next_amount!)), dueStatus(d)),
+                    h('button', { type: 'button', class: 'btn', 'aria-label': `Bayar ${d.name}`, onclick: () => openTransaction(context, undefined, d) }, 'Bayar'),
+                  ),
+                ),
+              ),
+            ),
+          h(
+            'div',
+            { class: 'columns' },
+            h(
+              'div',
+              {},
+              h(
+                'section',
+                {},
+                periodControls(start),
+                h(
+                  'dl',
+                  { class: 'figures' },
+                  figure('Masuk', summary.total_income, 'income'),
+                  figure('Keluar', summary.total_expense, 'expense'),
+                  figure('Arus kas', summary.net_cash_flow),
+                ),
+                summary.total_expense || (summary.total_income && summary.group_by === 'month')
+                  ? cashFlowChart(summary.series, summary.group_by)
+                  : h('p', { class: 'muted' }, summary.total_income ? 'Belum ada pengeluaran di periode ini.' : 'Belum ada pemasukan atau pengeluaran di periode ini.'),
+              ),
+              summary.expense_by_category.length > 0 &&
+                h('section', {}, h('h2', {}, 'Paling banyak keluar untuk'), categoryBars(summary.expense_by_category, 'expense', link)),
+              summary.income_by_category.length > 0 &&
+                h('section', {}, h('h2', {}, 'Sumber pemasukan'), categoryBars(summary.income_by_category, 'income', link)),
+            ),
+            h(
+              'div',
+              {},
+              h(
+                'section',
+                {},
+                h('h2', {}, 'Saldo per akun'),
+                h(
+                  'ul',
+                  { class: 'rows' },
+                  ...active.map((a) =>
+                    h(
+                      'li',
+                      {},
+                      h(
+                        'a',
+                        { class: 'row', href: `/transactions?account_id=${a.id}` },
+                        h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, a.name), h('span', { class: 'row-sub' }, ACCOUNT_TYPES[a.type])),
+                        h('span', { class: 'num' }, rupiah(a.balance)),
+                      ),
+                    ),
+                  ),
+                  archivedBalance !== 0 &&
+                    h('li', {}, h('a', { class: 'row', href: '/settings' }, h('span', { class: 'row-title' }, 'Akun yang diarsipkan'), h('span', { class: 'num' }, rupiah(archivedBalance)))),
+                ),
+              ),
+              h(
+                'section',
+                {},
+                h('h2', {}, 'Transaksi terbaru'),
+                recent.items.length
+                  ? h('ul', { class: 'rows' }, ...recent.items.map((t) => transactionRow(context, t, true)))
+                  : h('p', { class: 'muted' }, 'Belum ada transaksi. ', h('button', { type: 'button', class: 'link', onclick: () => openTransaction(context) }, 'Catat yang pertama')),
+              ),
+            ),
+          ),
+        ].filter((node): node is HTMLElement => Boolean(node));
+      },
+    });
+  </script>
+</App>

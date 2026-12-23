@@ -1,60 +1,45 @@
 use axum::{
-    extract::FromRequestParts,
-    http::{Request, header, Method},
+    Json,
+    extract::{Request, State},
+    http::{StatusCode, header},
     middleware::Next,
-    response::Response,
-    BoxError,
+    response::{IntoResponse, Response},
 };
-use std::sync::Arc;
 
-use crate::config::Config;
+use crate::state::AppState;
 
+/// Rejects state-changing requests whose `Origin` is not explicitly trusted.
 pub async fn csrf_middleware(
-    mut request: Request,
+    State(state): State<AppState>,
+    request: Request,
     next: Next,
-    config: Arc<Config>,
-) -> Result<Response, Response> {
-    let method = request.method().clone();
+) -> Response {
+    let trusted = request.method().is_safe()
+        || request
+            .headers()
+            .get(header::ORIGIN)
+            .and_then(|origin| origin.to_str().ok())
+            .is_some_and(|origin| {
+                state
+                    .config
+                    .trusted_origins
+                    .iter()
+                    .any(|trusted| trusted.eq_ignore_ascii_case(origin))
+            });
 
-    // Safe methods always pass through
-    if method == Method::GET
-        || method == Method::HEAD
-        || method == Method::OPTIONS
-    {
-        return Ok(next.run(request).await);
+    if trusted {
+        return next.run(request).await;
     }
 
-    // Unsafe methods: check Origin header
-    let origin = request
-        .headers()
-        .get(header::ORIGIN)
-        .and_then(|o| o.to_str().ok())
-        .map(|s| s.to_lowercase());
-
-    if let Some(origin) = origin {
-        let mut matched = false;
-        for trusted in &config.trusted_origins {
-            if origin == *trusted {
-                matched = true;
-                break;
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({
+            "success": false,
+            "error": {
+                "code": "CSRF_INVALID",
+                "message": "CSRF invalid origin"
             }
-        }
-
-        if matched {
-            return Ok(next.run(request).await);
-        }
-    }
-
-    // Origin not in trusted list - reject
-    let body = serde_json::json!({
-        "success": false,
-        "error": {
-            "code": "CSRF_INVALID",
-            "message": "CSRF invalid origin"
-        }
-    });
-    Err((
-        axum::http::StatusCode::FORBIDDEN,
-        axum::Json(body),
-    ).into_response())
+        })),
+    )
+        .into_response()
 }

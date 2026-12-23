@@ -1,7 +1,8 @@
 {
-  "name": "frontend",
+  "name": "flowly-frontend",
   "type": "module",
   "version": "0.0.1",
+  "license": "AGPL-3.0-only",
   "engines": {
     "node": ">=22.23.4"
   },
@@ -9,9 +10,16 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "astro": "astro"
+    "check": "astro check",
+    "test": "node --test test/*.test.ts"
   },
   "dependencies": {
+    "@fontsource-variable/hanken-grotesk": "^5.3.1",
     "astro": "^7.5.2"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "@types/node": "^26.6.12",
+    "typescript": "^6.0.3"
   }
 }

@@ -5,17 +5,12 @@ It keeps Personal and Business financial contexts separate, records income,
 expenses, and transfers, and derives account balances and reports from
 transaction history.
 
-- Product contract and full requirements: [`PRD.md`](PRD.md)
-- Implementation plan, decisions, and remaining phases:
-  [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
-- Future homelab deployment, migration, and backup notes:
-  [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
+- Product scope, decisions, and roadmap: [`docs/PLAN.md`](docs/PLAN.md)
+- Backend audit and open findings: [`docs/AUDIT.md`](docs/AUDIT.md)
+- Install on your own server (Indonesian): [`docs/INSTALL.md`](docs/INSTALL.md)
 
-**Current status:** Phase 0 (project foundation) is accepted. Phase 1
-(database foundation / PRD milestone M2) is implemented and verified:
-PostgreSQL schema, SQLx migrations, constraints, indexes, migration tests, and
-future deployment preparation. Authentication, transaction APIs, and product
-UI features are not implemented yet; Phase 2 has not started.
+**Current status:** usable and self-hostable with Docker Compose. There is no
+versioned release or prebuilt image yet (stage 5 of the plan).
 
 ## Stack
 
@@ -38,8 +33,7 @@ Verified with the versions below; newer compatible versions are fine.
 - `curl` for quick API checks
 
 No system PostgreSQL client is required for local development; PostgreSQL runs
-in Docker. Production notes assume Docker/Compose is available on the future
-server, but nothing is deployed yet.
+in Docker.
 
 ## Local setup
 
@@ -104,8 +98,11 @@ invalid.
 | `DATABASE_URL`          | required            | `postgres://` or `postgresql://` connection URL                         |
 | `SESSION_COOKIE_NAME`   | `flowly_session`    | Letters, digits, `_`, `-` only                                          |
 | `SESSION_TTL_HOURS`     | `168`               | Positive integer                                                        |
-| `SESSION_COOKIE_SECURE` | `false`             | Must be `true` when `APP_ENV=production` (HTTPS required)               |
-| `FRONTEND_DIST_PATH`    | `../frontend/dist`  | Astro build output (used for production static serving, M9)             |
+| `SESSION_COOKIE_SECURE` | see notes           | Defaults to `true` in production, `false` otherwise                     |
+| `TRUSTED_ORIGINS`       | required            | Comma-separated browser origins; production requires `https://`         |
+| `ALLOW_INSECURE_HTTP`   | `false`             | Lets production run over plain HTTP on a private network                |
+| `ALLOW_REGISTRATION`    | `false`             | When `false`, only the first user can register                          |
+| `FRONTEND_DIST_PATH`    | `../frontend/dist`  | Astro build output served by Axum                         |
 | `POSTGRES_USER`         | `flowly`            | Local Docker PostgreSQL only; keep in sync with `DATABASE_URL`          |
 | `POSTGRES_PASSWORD`     | `change-me`         | Local Docker PostgreSQL only; keep in sync with `DATABASE_URL`          |
 | `POSTGRES_DB`           | `flowly`            | Local Docker PostgreSQL only; keep in sync with `DATABASE_URL`          |
@@ -217,14 +214,13 @@ Error (no stack traces, SQL, secrets, or internal details):
 | 500         | `INTERNAL_ERROR`      | Unexpected server error                          |
 | 503         | `SERVICE_UNAVAILABLE` | Dependency (database) unavailable                |
 
-Implemented endpoint: `GET /api/v1/health` (checks database connectivity;
+Implemented endpoints: `POST /api/v1/auth/register`,
+`POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`,
+and `GET /api/v1/health` (checks database connectivity;
 returns 503 with the error envelope if unreachable). Request bodies are capped
 at 1 MiB.
 
-## Future authentication and CSRF decisions (not implemented yet)
-
-Phase 2 must implement these decisions; they are documented here and in the
-implementation plan so they are not lost:
+## Authentication and CSRF
 
 - Session cookies are `HttpOnly` and `SameSite=Lax`; `Secure` is required in
   production (already enforced by configuration validation).
@@ -242,37 +238,8 @@ implementation plan so they are not lost:
 - Passwords use Argon2id hashing, and session tokens come from a
   cryptographically secure random generator.
 
-`TRUSTED_ORIGINS` / auth middleware are not implemented in Phase 1.
-
-## Deployment preparation (homelab)
-
-Nothing has been deployed to the Ubuntu Server. This phase only prepares the
-architecture; see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the runbook
-and remaining prerequisites.
-
-- **Development:** root `.env`, local `docker-compose.yml` PostgreSQL, local
-  `cargo run` backend, local Astro dev server with the `/api` proxy.
-- **Production:** `.env.production` on the server (ignored by Git, created from
-  `.env.production.example`), `docker-compose.prod.yml`, PostgreSQL container
-  with the persistent `flowly_pgdata_prod` volume, and one application image
-  built by `backend/Dockerfile` from the repository root. That image compiles
-  the Axum backend and the static Astro build (`npm run build`), because Axum
-  serves both `/api/v1/*` and the static frontend in production per the PRD.
-- Production Compose keeps PostgreSQL internal (no published port), puts both
-  services on an internal bridge network, uses health checks and
-  `restart: unless-stopped`, and takes all configuration from environment
-  variables. Secrets are never committed.
-- **API routing strategy:** development keeps the Astro Vite `/api` proxy with
-  `BACKEND_URL`; production uses same-origin relative `/api/v1` requests so no
-  localhost or development IP is embedded in production code. The API routes
-  are identical in both environments. If deployment later splits the static
-  frontend from the API behind a reverse proxy, a configurable API base prefix
-  will be documented then; no reverse proxy, TLS, DNS, Cloudflare Tunnel, or
-  public port exposure is configured in this phase.
-- **Migrations and backups:** SQLx migrations run on application startup; data
-  migration and backup/restore use `pg_dump` and `pg_restore`. Never copy an
-  active Docker volume directory as the primary migration or backup strategy.
-  See `docs/DEPLOYMENT.md`.
+`TRUSTED_ORIGINS` is required at startup; unsafe requests from any other origin
+receive `403 CSRF_INVALID`.
 
 ## Commands
 
@@ -304,51 +271,8 @@ docker compose up -d db
 docker compose ps
 docker compose down       # keep data
 docker compose down -v    # delete local data volume
-
-# Validate future production configuration without starting anything:
-docker compose -f docker-compose.prod.yml --env-file .env.production config
 ```
 
-## Repository layout
+## License
 
-Flowly uses a single root-level Git repository:
-
-```text
-flowly/
-├── .git/
-├── .dockerignore
-├── .env.example
-├── .env.production.example
-├── .gitignore
-├── PRD.md
-├── README.md
-├── docker-compose.yml
-├── docker-compose.prod.yml
-├── docs/
-│   ├── DEPLOYMENT.md
-│   └── IMPLEMENTATION_PLAN.md
-├── backend/
-│   ├── Dockerfile
-│   ├── Cargo.toml
-│   ├── migrations/
-│   │   └── 0001_initial_schema.sql
-│   ├── tests/
-│   │   ├── database_schema.rs
-│   │   └── health.rs
-│   └── src/
-│       ├── main.rs            # startup, DB pool, migrations, listener
-│       ├── lib.rs             # exposes modules and MIGRATOR
-│       ├── config/mod.rs      # validated environment config
-│       ├── state.rs           # AppState { db, config }
-│       ├── response.rs        # success envelope
-│       ├── errors/mod.rs      # AppError -> error envelope
-│       ├── handlers/health.rs
-│       └── routes/mod.rs      # /api/v1 router, body limit, tracing
-└── frontend/
-    ├── astro.config.mjs       # static output + /api dev proxy
-    └── src/                   # starter UI; Flowly pages arrive in Phase 6
-```
-
-The former nested `backend/.git` and `frontend/.git` directories are preserved
-inside the root `.git/preserved/` archive rather than deleted; the existing
-Astro initial commit is retained in the monorepo history.
+Flowly is licensed under the [GNU AGPL v3.0](LICENSE).

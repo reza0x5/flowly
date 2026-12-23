@@ -1,6 +1,12 @@
-use std::{error::Error, sync::Arc, time::Duration};
+use std::{error::Error, io::Write, time::Duration};
 
-use flowly::{MIGRATOR, config::Config, routes, state::AppState};
+use flowly::{
+    MIGRATOR,
+    config::{AppEnv, Config},
+    routes,
+    services::auth,
+    state::AppState,
+};
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -28,18 +34,37 @@ async fn run() -> Result<(), Box<dyn Error>> {
     MIGRATOR.run(&db).await?;
     tracing::info!("database migrations applied");
 
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => {}
+        ["reset-password", email] => return reset_password(&db, email).await,
+        _ => return Err("usage: flowly [reset-password <email>]".into()),
+    }
+
+    if config.app_env == AppEnv::Production && !config.session_cookie_secure {
+        tracing::warn!(
+            "running without HTTPS: passwords and financial data can be read on the network"
+        );
+    }
+
     let listener = TcpListener::bind((config.host.as_str(), config.port)).await?;
     tracing::info!("Flowly API listening on http://{}", listener.local_addr()?);
 
-    let state = AppState {
-        db,
-        config: Arc::new(config),
-    };
-
-    axum::serve(listener, routes::router(state))
+    axum::serve(listener, routes::router(AppState::new(db, config)))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 
+    Ok(())
+}
+
+async fn reset_password(db: &sqlx::PgPool, email: &str) -> Result<(), Box<dyn Error>> {
+    print!("New password for {email}: ");
+    std::io::stdout().flush()?;
+    let mut password = String::new();
+    std::io::stdin().read_line(&mut password)?;
+    let password = password.trim_end_matches(['\r', '\n']).to_string();
+    auth::reset_password(db, email, password).await?;
+    println!("Password changed. All devices were signed out.");
     Ok(())
 }
 

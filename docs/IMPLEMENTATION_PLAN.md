@@ -1,3 +1,5 @@
+> **Arsip.** Dokumen ini mengacu pada PRD lama yang sudah dihapus. Rencana yang berlaku ada di [PLAN.md](PLAN.md).
+
 # Flowly v1.0 — Implementation Plan
 
 This plan maps `PRD.md` (the source of truth) to milestones, modules,

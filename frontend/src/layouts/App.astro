@@ -1,0 +1,30 @@
+---
+import Layout from './Layout.astro';
+
+interface Props {
+  title: string;
+}
+const { title } = Astro.props;
+const path = Astro.url.pathname.replace(/(.)\/$/, '$1');
+const links = [
+  { href: '/', label: 'Ringkasan' },
+  { href: '/transactions', label: 'Transaksi' },
+  { href: '/debts', label: 'Hutang' },
+  { href: '/settings', label: 'Setelan' },
+];
+---
+
+<Layout title={title}>
+  <a class="skip" href="#content">Langsung ke isi</a>
+  <header class="top">
+    <a class="wordmark" href="/">Flowly</a>
+    <div class="segment" id="switcher" role="radiogroup" aria-label="Ruang keuangan"></div>
+  </header>
+  <nav class="tabs" aria-label="Menu utama">
+    {links.map((l) => <a href={l.href} aria-current={l.href === path ? 'page' : undefined}>{l.label}</a>)}
+    <button type="button" class="btn primary" data-add>Catat</button>
+  </nav>
+  <main id="content" tabindex="-1"><h1 class="sr-only">{title}</h1></main>
+  <p id="toast" role="status"></p>
+  <slot />
+</Layout>
