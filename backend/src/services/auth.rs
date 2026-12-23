@@ -5,10 +5,13 @@ use argon2::{
 use chrono::{DateTime, Duration, Utc};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use std::time::Instant;
+use tokio::sync::Semaphore;
 
 use crate::{
     errors::AppError,
     models::{User, Workspace, WorkspaceType},
+    rate_limit::LoginLimiter,
     repositories::{sessions, users, workspaces},
     validation::{invalid, validate_name},
 };
@@ -50,10 +53,18 @@ fn validate_password(password: &str) -> Result<(), AppError> {
     Ok(())
 }
 
+/// Each Argon2 run needs about 19 MiB, so a flood of logins must queue here
+/// instead of exhausting memory.
+static HASHING_SLOTS: Semaphore = Semaphore::const_new(2);
+
 /// Argon2 is CPU-bound, so it runs outside the async worker threads.
 async fn run_blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, AppError> + Send + 'static,
 ) -> Result<T, AppError> {
+    let _slot = HASHING_SLOTS
+        .acquire()
+        .await
+        .map_err(|e| AppError::Internal(format!("password queue closed: {e}")))?;
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|e| AppError::Internal(format!("password task failed: {e}")))?
@@ -96,6 +107,21 @@ fn session_expiry(ttl_hours: i64) -> DateTime<Utc> {
     Utc::now() + Duration::hours(ttl_hours)
 }
 
+fn registration_closed() -> AppError {
+    AppError::Forbidden("Registration is closed".to_string())
+}
+
+/// Sets a new password from the command line, for owners who are locked out.
+pub async fn reset_password(pool: &PgPool, email: &str, password: String) -> Result<(), AppError> {
+    let email = normalize_email(email)?;
+    validate_password(&password)?;
+    let hash = hash_password(password).await?;
+    if !users::set_password(pool, &email, &hash).await? {
+        return Err(AppError::NotFound("No user has this email".to_string()));
+    }
+    Ok(())
+}
+
 /// Creates the user, both workspaces, default categories, and a session
 /// atomically. Returns the raw session token for the cookie.
 pub async fn register(
@@ -104,7 +130,11 @@ pub async fn register(
     email: &str,
     password: String,
     ttl_hours: i64,
+    open_to_everyone: bool,
 ) -> Result<(User, Vec<Workspace>, String), AppError> {
+    if !open_to_everyone && users::any_exist(pool).await? {
+        return Err(registration_closed());
+    }
     let name = validate_name(name)?;
     let email = normalize_email(email)?;
     validate_password(&password)?;
@@ -116,6 +146,13 @@ pub async fn register(
         .begin()
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?;
+
+    if !open_to_everyone {
+        users::lock_registration(&mut *tx).await?;
+        if users::any_exist(&mut *tx).await? {
+            return Err(registration_closed());
+        }
+    }
 
     let user = users::create(&mut *tx, name, &email, &password_hash).await?;
 
@@ -147,11 +184,13 @@ pub async fn register(
 /// Returns the user and the raw session token for the cookie.
 pub async fn login(
     pool: &PgPool,
+    limiter: &LoginLimiter,
     email: &str,
     password: String,
     ttl_hours: i64,
 ) -> Result<(User, String), AppError> {
     let email = normalize_email(email).map_err(|_| invalid_credentials())?;
+    limiter.attempt(&email, Instant::now())?;
 
     let Some(user) = users::find_by_email(pool, &email).await? else {
         // Spend the same Argon2 cost so timing does not reveal unknown emails.
@@ -159,6 +198,7 @@ pub async fn login(
         return Err(invalid_credentials());
     };
     verify_password(password, user.password_hash.clone()).await?;
+    limiter.reset(&email);
 
     sessions::delete_expired_for_user(pool, user.id).await?;
 

@@ -80,6 +80,17 @@ import App from '../layouts/App.astro';
             h(
               'section',
               {},
+              h(
+                'div',
+                { class: 'section-head' },
+                h('h2', {}, 'Data'),
+                h('a', { class: 'btn', href: `/api/v1${context.base}/transactions.csv`, download: '' }, 'Unduh CSV'),
+              ),
+              h('p', { class: 'muted' }, 'Semua transaksi di ruang ini, bisa dibuka di Excel.'),
+            ),
+            h(
+              'section',
+              {},
               h('div', { class: 'section-head' }, h('h2', {}, 'Profil'), add('Keluar dari Flowly', logout)),
               h('p', {}, context.me.user.name),
               h('p', { class: 'muted' }, context.me.user.email),

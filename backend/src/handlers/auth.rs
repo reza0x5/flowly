@@ -11,7 +11,7 @@ use crate::{
     errors::AppError,
     extract::{ApiJson, CurrentUser, session_token},
     models::{AuthUser, User, Workspace, WorkspaceSummary},
-    repositories::workspaces,
+    repositories::{users, workspaces},
     response::ApiResponse,
     services::auth,
     state::AppState,
@@ -86,6 +86,23 @@ fn login_cookie(config: &Config, token: &str) -> String {
     session_cookie(config, token, config.session_ttl_hours * 3600)
 }
 
+#[derive(Serialize)]
+pub struct RegistrationData {
+    pub open: bool,
+    /// No user exists yet, so the visitor is setting up this server.
+    pub setup: bool,
+}
+
+pub async fn registration_handler(
+    State(state): State<AppState>,
+) -> Result<ApiResponse<RegistrationData>, AppError> {
+    let setup = !users::any_exist(&state.db).await?;
+    Ok(ApiResponse::ok(RegistrationData {
+        open: setup || state.config.allow_registration,
+        setup,
+    }))
+}
+
 pub async fn register_handler(
     State(state): State<AppState>,
     ApiJson(payload): ApiJson<RegisterPayload>,
@@ -96,6 +113,7 @@ pub async fn register_handler(
         &payload.email,
         payload.password,
         state.config.session_ttl_hours,
+        state.config.allow_registration,
     )
     .await?;
 
@@ -112,6 +130,7 @@ pub async fn login_handler(
 ) -> Result<impl IntoResponse, AppError> {
     let (user, token) = auth::login(
         &state.db,
+        &state.login_limiter,
         &payload.email,
         payload.password,
         state.config.session_ttl_hours,

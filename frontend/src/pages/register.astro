@@ -6,7 +6,7 @@ import Layout from '../layouts/Layout.astro';
   <main class="auth">
     <p class="wordmark">Flowly</p>
     <h1>Daftar</h1>
-    <p class="muted">Ruang Pribadi dan Usaha langsung disiapkan setelah mendaftar.</p>
+    <p class="muted" id="intro">Ruang Pribadi dan Usaha langsung disiapkan setelah mendaftar.</p>
     <form id="form" method="post">
     <div class="field" data-field="name">
       <label for="name">Nama</label>
@@ -29,11 +29,24 @@ import Layout from '../layouts/Layout.astro';
     <p>Sudah punya akun? <a href="/login">Masuk</a></p>
   </main>
   <script>
-    import { api } from '../lib/api';
+    import { api, type Registration } from '../lib/api';
     import { need } from '../lib/dom';
     import { bindForm } from '../lib/form';
 
-    bindForm(need<HTMLFormElement>('#form'), async (data) => {
+    const form = need<HTMLFormElement>('#form');
+    api<Registration>('GET', '/auth/registration').then(
+      ({ open, setup }) => {
+        if (setup) {
+          need('#intro').textContent = 'Belum ada akun di server ini. Buat akun pemilik dulu.';
+        } else if (!open) {
+          need('#intro').textContent = 'Pendaftaran di server ini sudah ditutup oleh pemiliknya.';
+          form.remove();
+        }
+      },
+      () => {}, // The server still checks on submit.
+    );
+
+    bindForm(form, async (data) => {
       await api('POST', '/auth/register', Object.fromEntries(data));
       location.replace('/');
     });

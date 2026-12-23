@@ -27,6 +27,8 @@ pub struct Config {
     pub session_cookie_name: String,
     pub session_ttl_hours: i64,
     pub session_cookie_secure: bool,
+    /// When false, only the first user of an empty database can register.
+    pub allow_registration: bool,
     pub frontend_dist_path: PathBuf,
     pub app_timezone: Tz,
     pub trusted_origins: Vec<String>,
@@ -130,18 +132,20 @@ impl Config {
                 ConfigError::invalid("SESSION_TTL_HOURS", "must be a positive integer")
             })?;
 
-        let session_cookie_secure = match optional("SESSION_COOKIE_SECURE", "false")?.as_str() {
-            "true" => true,
-            "false" => false,
-            _ => {
-                return Err(ConfigError::invalid(
-                    "SESSION_COOKIE_SECURE",
-                    "must be true or false",
-                ));
+        let flag = |key: &'static str, default: bool| -> Result<bool, ConfigError> {
+            match optional(key, if default { "true" } else { "false" })?.as_str() {
+                "true" => Ok(true),
+                "false" => Ok(false),
+                _ => Err(ConfigError::invalid(key, "must be true or false")),
             }
         };
 
-        if app_env == AppEnv::Production && !session_cookie_secure {
+        // Lets a private network run without TLS, but only as an explicit choice.
+        let require_https = app_env == AppEnv::Production && !flag("ALLOW_INSECURE_HTTP", false)?;
+        let allow_registration = flag("ALLOW_REGISTRATION", false)?;
+
+        let session_cookie_secure = flag("SESSION_COOKIE_SECURE", require_https)?;
+        if require_https && !session_cookie_secure {
             return Err(ConfigError::invalid(
                 "SESSION_COOKIE_SECURE",
                 "must be true when APP_ENV=production",
@@ -181,14 +185,10 @@ impl Config {
                 ));
             }
             // After stripping scheme, the remainder must not contain / ? #
-            let remainder = if lowered.starts_with("http://") {
-                &lowered[7..]
-            } else if lowered.starts_with("https://") {
-                &lowered[8..]
-            } else {
-                // Bare host - allow everything except ? # @
-                &lowered[..]
-            };
+            let remainder = lowered
+                .strip_prefix("http://")
+                .or_else(|| lowered.strip_prefix("https://"))
+                .unwrap_or(&lowered);
             if remainder.contains('/') || remainder.contains('?') || remainder.contains('#') {
                 return Err(ConfigError::invalid(
                     "TRUSTED_ORIGINS",
@@ -213,18 +213,19 @@ impl Config {
             session_cookie_name,
             session_ttl_hours,
             session_cookie_secure,
+            allow_registration,
             frontend_dist_path,
             app_timezone,
             trusted_origins: validated.into_iter().collect(),
         };
 
         // Production requires https:// origins
-        if config.app_env == AppEnv::Production {
+        if require_https {
             for origin in &config.trusted_origins {
                 if !origin.starts_with("https://") {
                     return Err(ConfigError::invalid(
                         "TRUSTED_ORIGINS",
-                        "production requires https:// origins",
+                        "production requires https:// origins, or ALLOW_INSECURE_HTTP=true on a private network",
                     ));
                 }
             }
@@ -250,8 +251,14 @@ mod tests {
     #[test]
     fn applies_documented_defaults_when_only_database_url_is_set() {
         let config = config_from(&[
-            ("DATABASE_URL", "postgres://flowly:change-me@localhost/flowly"),
-            ("TRUSTED_ORIGINS", "http://localhost:4321,http://127.0.0.1:4321"),
+            (
+                "DATABASE_URL",
+                "postgres://flowly:change-me@localhost/flowly",
+            ),
+            (
+                "TRUSTED_ORIGINS",
+                "http://localhost:4321,http://127.0.0.1:4321",
+            ),
         ])
         .expect("valid config");
 
@@ -350,10 +357,31 @@ mod tests {
     }
 
     #[test]
+    fn plain_http_in_production_is_an_explicit_choice() {
+        let base = [
+            ("APP_ENV", "production"),
+            ("DATABASE_URL", "postgres://localhost/flowly"),
+            ("TRUSTED_ORIGINS", "http://192.168.1.10:8080"),
+        ];
+        assert!(config_from(&base).is_err());
+        let config = config_from(&[&base[..], &[("ALLOW_INSECURE_HTTP", "true")]].concat())
+            .expect("explicitly allowed");
+        assert!(!config.session_cookie_secure);
+
+        let https = [
+            base[0],
+            base[1],
+            ("TRUSTED_ORIGINS", "https://flowly.example.com"),
+        ];
+        assert!(config_from(&https).expect("https").session_cookie_secure);
+    }
+
+    #[test]
     fn production_requires_secure_cookie() {
         let insecure = config_from(&[
             ("DATABASE_URL", "postgres://localhost/flowly"),
             ("APP_ENV", "production"),
+            ("SESSION_COOKIE_SECURE", "false"),
             ("TRUSTED_ORIGINS", "https://example.com"),
         ])
         .expect_err("insecure production cookie");
@@ -393,10 +421,7 @@ mod tests {
             ("TRUSTED_ORIGINS", ""),
         ])
         .expect_err("empty trusted origins");
-        assert_eq!(
-            error.to_string(),
-            "TRUSTED_ORIGINS is required"
-        );
+        assert_eq!(error.to_string(), "TRUSTED_ORIGINS is required");
     }
 
     #[test]
@@ -410,7 +435,7 @@ mod tests {
         .expect_err("prod must require https");
         assert_eq!(
             error.to_string(),
-            "TRUSTED_ORIGINS is invalid: production requires https:// origins"
+            "TRUSTED_ORIGINS is invalid: production requires https:// origins, or ALLOW_INSECURE_HTTP=true on a private network"
         );
     }
 
@@ -419,12 +444,23 @@ mod tests {
         let config = config_from(&[
             ("DATABASE_URL", "postgres://localhost/flowly"),
             ("APP_ENV", "development"),
-            ("TRUSTED_ORIGINS", "http://localhost:4321,http://127.0.0.1:4321"),
+            (
+                "TRUSTED_ORIGINS",
+                "http://localhost:4321,http://127.0.0.1:4321",
+            ),
         ])
         .expect("dev trusted origins valid");
         assert_eq!(config.trusted_origins.len(), 2);
-        assert!(config.trusted_origins.contains(&"http://localhost:4321".to_string()));
-        assert!(config.trusted_origins.contains(&"http://127.0.0.1:4321".to_string()));
+        assert!(
+            config
+                .trusted_origins
+                .contains(&"http://localhost:4321".to_string())
+        );
+        assert!(
+            config
+                .trusted_origins
+                .contains(&"http://127.0.0.1:4321".to_string())
+        );
     }
 
     #[test]

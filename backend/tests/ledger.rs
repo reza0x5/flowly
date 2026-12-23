@@ -184,6 +184,7 @@ async fn other_users_and_workspaces_are_out_of_reach(db: PgPool) {
         (Method::GET, "/transactions".to_string(), Value::Null),
         (Method::GET, "/summary".to_string(), Value::Null),
         (Method::GET, "/debts".to_string(), Value::Null),
+        (Method::GET, "/transactions.csv".to_string(), Value::Null),
         (
             Method::POST,
             "/debts".to_string(),

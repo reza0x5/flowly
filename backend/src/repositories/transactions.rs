@@ -30,6 +30,18 @@ pub struct TransactionFilter {
     pub end: Option<NaiveDate>,
 }
 
+#[derive(sqlx::FromRow)]
+pub struct ExportRow {
+    pub transaction_date: NaiveDate,
+    pub r#type: TransactionType,
+    pub category: Option<String>,
+    pub account: Option<String>,
+    pub to_account: Option<String>,
+    pub debt: Option<String>,
+    pub amount: i64,
+    pub description: Option<String>,
+}
+
 fn not_found() -> AppError {
     AppError::NotFound("Transaction not found".to_string())
 }
@@ -143,4 +155,24 @@ pub async fn delete(pool: &PgPool, workspace_id: Uuid, id: Uuid) -> Result<(), A
         return Err(not_found());
     }
     Ok(())
+}
+
+/// Every transaction with names instead of ids, oldest first.
+pub async fn export(pool: &PgPool, workspace_id: Uuid) -> Result<Vec<ExportRow>, AppError> {
+    Ok(sqlx::query_as(
+        "SELECT t.transaction_date, t.type, c.name AS category,
+                COALESCE(a.name, f.name) AS account, o.name AS to_account,
+                d.name AS debt, t.amount, t.description
+         FROM transactions t
+         LEFT JOIN categories c ON c.id = t.category_id
+         LEFT JOIN accounts a ON a.id = t.account_id
+         LEFT JOIN accounts f ON f.id = t.from_account_id
+         LEFT JOIN accounts o ON o.id = t.to_account_id
+         LEFT JOIN debts d ON d.id = t.debt_id
+         WHERE t.workspace_id = $1
+         ORDER BY t.transaction_date, t.created_at, t.id",
+    )
+    .bind(workspace_id)
+    .fetch_all(pool)
+    .await?)
 }

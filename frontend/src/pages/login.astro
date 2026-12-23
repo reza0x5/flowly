@@ -21,12 +21,20 @@ import Layout from '../layouts/Layout.astro';
       <p class="form-error" role="alert"></p>
       <button type="submit" class="btn primary">Masuk</button>
     </form>
-    <p>Belum punya akun? <a href="/register">Daftar</a></p>
+    <p id="register-link">Belum punya akun? <a href="/register">Daftar</a></p>
   </main>
   <script>
-    import { api } from '../lib/api';
+    import { api, type Registration } from '../lib/api';
     import { need } from '../lib/dom';
     import { bindForm } from '../lib/form';
+
+    api<Registration>('GET', '/auth/registration').then(
+      ({ open, setup }) => {
+        if (setup) location.replace('/register');
+        else if (!open) need('#register-link').remove();
+      },
+      () => {}, // Signing in still works without this hint.
+    );
 
     bindForm(need<HTMLFormElement>('#form'), async (data) => {
       await api('POST', '/auth/login', { email: data.get('email'), password: data.get('password') });

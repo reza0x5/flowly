@@ -4,6 +4,7 @@ pub mod extract;
 pub mod handlers;
 pub mod middleware;
 pub mod models;
+pub mod rate_limit;
 pub mod repositories;
 pub mod response;
 pub mod routes;

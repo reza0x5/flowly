@@ -27,6 +27,8 @@ pub enum AppError {
     #[error("{0}")]
     Conflict(String),
     #[error("{0}")]
+    TooManyRequests(String),
+    #[error("{0}")]
     ServiceUnavailable(String),
     #[error("internal server error: {0}")]
     Internal(String),
@@ -62,6 +64,9 @@ impl IntoResponse for AppError {
             Self::Forbidden(message) => (StatusCode::FORBIDDEN, "FORBIDDEN", message, None),
             Self::NotFound(message) => (StatusCode::NOT_FOUND, "NOT_FOUND", message, None),
             Self::Conflict(message) => (StatusCode::CONFLICT, "CONFLICT", message, None),
+            Self::TooManyRequests(message) => {
+                (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED", message, None)
+            }
             Self::ServiceUnavailable(message) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "SERVICE_UNAVAILABLE",

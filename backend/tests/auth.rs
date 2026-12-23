@@ -4,7 +4,7 @@ use axum::{
     Router,
     http::{Method, StatusCode},
 };
-use common::{Reply, app, post, send};
+use common::{Reply, app, app_with, post, send};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -188,4 +188,83 @@ async fn untrusted_origins_cannot_change_state(db: PgPool) {
         .await
         .unwrap();
     assert_eq!(users, 0);
+}
+
+#[sqlx::test(migrator = "flowly::MIGRATOR")]
+async fn only_the_first_user_can_register_by_default(db: PgPool) {
+    let app = app_with(db.clone(), |config| config.allow_registration = false);
+    let status = |app: Router| async move {
+        let reply = send(
+            &app,
+            Method::GET,
+            "/auth/registration",
+            None,
+            "",
+            Value::Null,
+        )
+        .await;
+        reply.body["data"].clone()
+    };
+    assert_eq!(
+        status(app.clone()).await,
+        json!({ "open": true, "setup": true })
+    );
+
+    let mut other = budi();
+    other["email"] = json!("ani@example.com");
+    let (first, second) = tokio::join!(
+        post(&app, "/auth/register", "", budi()),
+        post(&app, "/auth/register", "", other)
+    );
+    let mut results = [first.status, second.status];
+    results.sort();
+    assert_eq!(results, [StatusCode::CREATED, StatusCode::FORBIDDEN]);
+    assert_eq!(status(app).await, json!({ "open": false, "setup": false }));
+}
+
+#[sqlx::test(migrator = "flowly::MIGRATOR")]
+async fn repeated_wrong_passwords_are_rate_limited(db: PgPool) {
+    let app = app(db.clone());
+    post(&app, "/auth/register", "", budi()).await;
+    let wrong = json!({ "email": "budi@example.com", "password": "salah-salah" });
+    for _ in 0..10 {
+        let reply = post(&app, "/auth/login", "", wrong.clone()).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+    }
+    let right = json!({ "email": "BUDI@example.com", "password": "rahasia-123" });
+    let blocked = post(&app, "/auth/login", "", right).await;
+    assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[sqlx::test(migrator = "flowly::MIGRATOR")]
+async fn password_reset_signs_out_every_device(db: PgPool) {
+    use flowly::services::auth::reset_password;
+
+    let app = app(db.clone());
+    let registered = post(&app, "/auth/register", "", budi()).await;
+    assert!(
+        reset_password(&db, "budi@example.com", "pendek".into())
+            .await
+            .is_err()
+    );
+    assert!(
+        reset_password(&db, "x@example.com", "password-baru".into())
+            .await
+            .is_err()
+    );
+    reset_password(&db, " Budi@Example.com ", "password-baru".into())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        me(&app, registered.cookie()).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    for (password, expected) in [
+        ("rahasia-123", StatusCode::UNAUTHORIZED),
+        ("password-baru", StatusCode::OK),
+    ] {
+        let body = json!({ "email": "budi@example.com", "password": password });
+        assert_eq!(post(&app, "/auth/login", "", body).await.status, expected);
+    }
 }

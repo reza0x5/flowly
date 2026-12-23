@@ -74,9 +74,10 @@ Semua di bawah `/api/v1`. Semua sudah jadi.
 | PUT, DELETE | `/workspaces/{wid}/transactions/{id}` | Ganti seluruh isi, hapus |
 | GET, POST | `/workspaces/{wid}/debts` | Daftar dengan sisa, jatuh tempo, dan tunggakan; buat |
 | PUT, DELETE | `/workspaces/{wid}/debts/{id}` | Ganti seluruh isi, hapus |
+| GET | `/workspaces/{wid}/transactions.csv` | Unduh semua transaksi |
 | GET | `/workspaces/{wid}/summary?start=&end=` | Total saldo, masuk, keluar, arus kas, deret waktu, dan rincian kategori |
 
-Daftar workspace sudah tersedia di `/auth/me`.
+Daftar workspace sudah tersedia di `/auth/me`. `/auth/registration` memberi tahu apakah pendaftaran masih terbuka.
 
 ## Halaman
 
@@ -86,7 +87,7 @@ Daftar workspace sudah tersedia di `/auth/me`.
 | `/` | Saldo per akun, arus kas periode terpilih, grafik, rincian kategori, transaksi terbaru |
 | `/transactions` | Daftar, filter, serta form tambah dan ubah |
 | `/debts` | Hutang, cicilan bulanan, jatuh tempo, dan tombol bayar |
-| `/settings` | Akun, kategori, nama workspace, keluar |
+| `/settings` | Akun, kategori, nama workspace, unduh CSV, keluar |
 
 Tombol "Catat" dan pemilih Pribadi/Usaha selalu terlihat. Astro statis dengan TypeScript biasa, tanpa framework UI. Grafik memakai HTML dan CSS biasa: pengeluaran per hari di mode Bulan, masuk dan keluar per bulan di mode Tahun. Semua aset, termasuk font, disajikan dari server sendiri; tidak ada permintaan ke pihak lain. Setiap halaman menangani keadaan memuat, kosong, dan gagal.
 
@@ -116,12 +117,14 @@ Selesai kalau alur daftar, buat akun, catat masuk, keluar, transfer, dan lihat d
 
 Ditambahkan setelah uji pakai pertama. Belum termasuk piutang (uang yang dipinjam orang lain), pengingat, dan perhitungan bunga otomatis.
 
-### 4. Paket self-host
+### 4. Paket self-host: selesai
+
+Panduannya di [`INSTALL.md`](INSTALL.md).
 
 - Axum menyajikan frontend; path API yang tidak dikenal tetap menjawab JSON 404.
 - Opsi HTTP untuk jaringan rumah, diaktifkan secara eksplisit dan disertai peringatan. Bawaannya tetap HTTPS.
 - Pendaftar pertama menjadi pemilik, lalu pendaftaran tertutup otomatis.
-- Rate limit login.
+- Rate limit login per email, dan reset password lewat perintah di server.
 - Export transaksi ke CSV.
 - Script backup dan restore PostgreSQL.
 

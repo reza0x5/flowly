@@ -11,6 +11,10 @@ export interface Me {
   user: { id: string; name: string; email: string };
   workspaces: Workspace[];
 }
+export interface Registration {
+  open: boolean;
+  setup: boolean;
+}
 export interface Account {
   id: string;
   name: string;
@@ -104,9 +108,11 @@ const FIELD_MESSAGES: Record<string, string> = {
   end: 'Tanggal akhir tidak boleh sebelum tanggal awal.',
 };
 
-function toError(status: number, path: string, field?: string): ApiError {
+function toError(status: number, path: string, code?: string, field?: string): ApiError {
   if (field && FIELD_MESSAGES[field]) return new ApiError(FIELD_MESSAGES[field], field);
   if (status === 401) return new ApiError('Email atau password salah.');
+  if (status === 429) return new ApiError('Terlalu banyak percobaan masuk. Coba lagi 15 menit lagi.');
+  if (code === 'FORBIDDEN') return new ApiError('Pendaftaran di server ini sudah ditutup.');
   if (status === 403) {
     return new ApiError('Alamat ini belum diizinkan server. Periksa TRUSTED_ORIGINS.');
   }
@@ -139,7 +145,8 @@ export async function api<T = void>(method: string, path: string, body?: unknown
   if (response.status === 204) return undefined as T;
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload) {
-    throw toError(response.ok ? 500 : response.status, path, payload?.error?.details?.field);
+    const error = payload?.error;
+    throw toError(response.ok ? 500 : response.status, path, error?.code, error?.details?.field);
   }
   return payload.data;
 }

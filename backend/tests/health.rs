@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use axum::{
     body::Body,
@@ -18,9 +18,13 @@ fn test_config() -> Config {
         session_cookie_name: "flowly_session".to_string(),
         session_ttl_hours: 168,
         session_cookie_secure: false,
+        allow_registration: false,
         frontend_dist_path: "../frontend/dist".into(),
         app_timezone: chrono_tz::Asia::Jakarta,
-        trusted_origins: vec!["http://localhost:4321".to_string(), "http://127.0.0.1:4321".to_string()],
+        trusted_origins: vec![
+            "http://localhost:4321".to_string(),
+            "http://127.0.0.1:4321".to_string(),
+        ],
     }
 }
 
@@ -58,10 +62,7 @@ async fn health_returns_ok_when_database_is_reachable() {
         .await
         .expect("test database must be reachable; run `docker compose up -d db`");
 
-    let app = routes::router(AppState {
-        db,
-        config: Arc::new(test_config()),
-    });
+    let app = routes::router(AppState::new(db, test_config()));
 
     let (status, json) = request_health(app).await;
 
@@ -82,10 +83,7 @@ async fn health_returns_error_envelope_when_database_is_unreachable() {
         .connect_lazy("postgres://flowly:flowly@127.0.0.1:1/flowly")
         .expect("valid database url");
 
-    let app = routes::router(AppState {
-        db,
-        config: Arc::new(test_config()),
-    });
+    let app = routes::router(AppState::new(db, test_config()));
 
     let (status, json) = request_health(app).await;
 

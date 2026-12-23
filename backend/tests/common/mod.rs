@@ -1,7 +1,5 @@
 #![allow(dead_code)]
 
-use std::sync::Arc;
-
 use axum::{
     Router,
     body::Body,
@@ -20,21 +18,25 @@ use tower::ServiceExt;
 pub const ORIGIN: &str = "http://localhost:4321";
 
 pub fn app(db: PgPool) -> Router {
-    routes::router(AppState {
-        db,
-        config: Arc::new(Config {
-            app_env: AppEnv::Development,
-            host: "127.0.0.1".to_string(),
-            port: 8080,
-            database_url: "postgres://unused".to_string(),
-            session_cookie_name: "test_session".to_string(),
-            session_ttl_hours: 2,
-            session_cookie_secure: true,
-            frontend_dist_path: "../frontend/dist".into(),
-            app_timezone: chrono_tz::Asia::Jakarta,
-            trusted_origins: vec![ORIGIN.to_string()],
-        }),
-    })
+    app_with(db, |_| {})
+}
+
+pub fn app_with(db: PgPool, change: impl FnOnce(&mut Config)) -> Router {
+    let mut config = Config {
+        app_env: AppEnv::Development,
+        host: "127.0.0.1".to_string(),
+        port: 8080,
+        database_url: "postgres://unused".to_string(),
+        session_cookie_name: "test_session".to_string(),
+        session_ttl_hours: 2,
+        session_cookie_secure: true,
+        frontend_dist_path: "../frontend/dist".into(),
+        app_timezone: chrono_tz::Asia::Jakarta,
+        trusted_origins: vec![ORIGIN.to_string()],
+        allow_registration: true,
+    };
+    change(&mut config);
+    routes::router(AppState::new(db, config))
 }
 
 pub struct Reply {
