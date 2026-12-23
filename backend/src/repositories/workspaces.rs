@@ -91,6 +91,7 @@ pub async fn create_default_categories(
                 "Peralatan",
                 "Pengiriman",
                 "Pajak & Administrasi",
+                "Cicilan",
                 "Ambilan Pemilik",
                 "Lainnya",
             ],

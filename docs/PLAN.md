@@ -32,6 +32,8 @@ Flowly harus bisa menjawab tiga pertanyaan:
 - Akun dan kategori diarsipkan, bukan dihapus. Akun arsip tetap masuk total saldo.
 - Transaksi bertanggal masa depan ikut dihitung dalam saldo.
 - Nominal maksimal Rp1 triliun per transaksi, supaya total tetap presisi di JavaScript.
+- Bayar hutang adalah transaksi keluar yang ditautkan ke hutang, jadi sisa hutang selalu dihitung dari transaksi. Pembayaran mengisi cicilan secara berurutan; menghapus hutang tidak menghapus transaksinya.
+- Total saldo tidak dikurangi sisa hutang; keduanya ditampilkan terpisah.
 - Selisih masuk dan keluar disebut "arus kas", bukan "laba".
 
 ## Yang berubah dari PRD lama
@@ -53,7 +55,7 @@ Saldo minus diizinkan karena Flowly mencatat kejadian, bukan memproses pembayara
 | Workspace | Pemasukan | Pengeluaran |
 | --- | --- | --- |
 | Pribadi | Gaji, Freelance, Dari Usaha, Bonus & THR, Hadiah, Investasi, Lainnya | Makan & Minum, Belanja Harian, Transportasi, Tempat Tinggal, Tagihan & Internet, Kesehatan, Pendidikan, Hiburan, Keluarga, Cicilan, Donasi & Zakat, Lainnya |
-| Usaha | Penjualan, Jasa, Setoran Modal, Lainnya | Bahan & Stok, Operasional, Gaji & Upah, Pemasaran, Hosting & Software, Peralatan, Pengiriman, Pajak & Administrasi, Ambilan Pemilik, Lainnya |
+| Usaha | Penjualan, Jasa, Setoran Modal, Lainnya | Bahan & Stok, Operasional, Gaji & Upah, Pemasaran, Hosting & Software, Peralatan, Pengiriman, Pajak & Administrasi, Cicilan, Ambilan Pemilik, Lainnya |
 
 Uang yang pindah dari usaha ke pribadi dicatat dua kali: "Ambilan Pemilik" di Usaha dan "Dari Usaha" di Pribadi. Arah sebaliknya dicatat sebagai pengeluaran pribadi dan "Setoran Modal".
 
@@ -70,6 +72,8 @@ Semua di bawah `/api/v1`. Semua sudah jadi.
 | PATCH | `/workspaces/{wid}/categories/{id}` | Ubah nama atau status arsip |
 | GET, POST | `/workspaces/{wid}/transactions` | Daftar dengan filter dan halaman, buat |
 | PUT, DELETE | `/workspaces/{wid}/transactions/{id}` | Ganti seluruh isi, hapus |
+| GET, POST | `/workspaces/{wid}/debts` | Daftar dengan sisa, jatuh tempo, dan tunggakan; buat |
+| PUT, DELETE | `/workspaces/{wid}/debts/{id}` | Ganti seluruh isi, hapus |
 | GET | `/workspaces/{wid}/summary?start=&end=` | Total saldo, masuk, keluar, arus kas, deret waktu, dan rincian kategori |
 
 Daftar workspace sudah tersedia di `/auth/me`.
@@ -81,6 +85,7 @@ Daftar workspace sudah tersedia di `/auth/me`.
 | `/login`, `/register` | Masuk dan daftar |
 | `/` | Saldo per akun, arus kas periode terpilih, grafik, rincian kategori, transaksi terbaru |
 | `/transactions` | Daftar, filter, serta form tambah dan ubah |
+| `/debts` | Hutang, cicilan bulanan, jatuh tempo, dan tombol bayar |
 | `/settings` | Akun, kategori, nama workspace, keluar |
 
 Tombol "Catat" dan pemilih Pribadi/Usaha selalu terlihat. Astro statis dengan TypeScript biasa, tanpa framework UI. Grafik memakai HTML dan CSS biasa: pengeluaran per hari di mode Bulan, masuk dan keluar per bulan di mode Tahun. Semua aset, termasuk font, disajikan dari server sendiri; tidak ada permintaan ke pihak lain. Setiap halaman menangani keadaan memuat, kosong, dan gagal.
@@ -106,6 +111,10 @@ Selesai kalau semua angka cocok dengan data uji yang dihitung manual, termasuk b
 Template bawaan Astro dibuang, lalu semua halaman di atas dibangun.
 
 Selesai kalau alur daftar, buat akun, catat masuk, keluar, transfer, dan lihat dashboard berhasil di browser pada ukuran HP dan desktop, serta pindah workspace tidak menampilkan data lama.
+
+### 3b. Hutang dan cicilan: selesai
+
+Ditambahkan setelah uji pakai pertama. Belum termasuk piutang (uang yang dipinjam orang lain), pengingat, dan perhitungan bunga otomatis.
 
 ### 4. Paket self-host
 

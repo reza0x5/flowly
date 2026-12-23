@@ -1,3 +1,4 @@
+use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;
 use std::{fmt, net::IpAddr, path::PathBuf};
 use thiserror::Error;
@@ -53,6 +54,11 @@ impl Config {
     /// Error messages never include configured values.
     pub fn from_env() -> Result<Self, ConfigError> {
         Self::from_source(|key| std::env::var(key).ok())
+    }
+
+    /// Today's calendar date in `APP_TIMEZONE`.
+    pub fn today(&self) -> NaiveDate {
+        Utc::now().with_timezone(&self.app_timezone).date_naive()
     }
 
     fn from_source(get: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {

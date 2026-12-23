@@ -23,6 +23,7 @@ pub struct ListQuery {
     r#type: Option<TransactionType>,
     account_id: Option<Uuid>,
     category_id: Option<Uuid>,
+    debt_id: Option<Uuid>,
     start: Option<NaiveDate>,
     end: Option<NaiveDate>,
     page: Option<u32>,
@@ -54,6 +55,7 @@ pub async fn list(
         r#type: query.r#type,
         account_id: query.account_id,
         category_id: query.category_id,
+        debt_id: query.debt_id,
         start: query.start.map(|d| validate_date("start", d)).transpose()?,
         end: query.end.map(|d| validate_date("end", d)).transpose()?,
     };

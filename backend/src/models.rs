@@ -150,6 +150,7 @@ pub struct Transaction {
     pub r#type: TransactionType,
     pub account_id: Option<Uuid>,
     pub category_id: Option<Uuid>,
+    pub debt_id: Option<Uuid>,
     pub from_account_id: Option<Uuid>,
     pub to_account_id: Option<Uuid>,
     pub amount: i64,

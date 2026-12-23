@@ -1,4 +1,4 @@
-import { api, ApiError, type Account, type Category, type Me, type Workspace } from './api';
+import { api, ApiError, type Account, type Category, type Debt, type Me, type Workspace } from './api';
 import { h, need } from './dom';
 import { openTransaction } from './editors';
 
@@ -9,6 +9,7 @@ export interface Context {
   base: string;
   accounts: Account[];
   categories: Category[];
+  debts: Debt[];
 }
 
 interface Page {
@@ -34,11 +35,12 @@ async function fetchPage(): Promise<[Context, Node[]]> {
   }
   const base = `/workspaces/${workspace.id}`;
   const active = workspace;
-  const [accounts, categories] = await Promise.all([
+  const [accounts, categories, debts] = await Promise.all([
     api<Account[]>('GET', `${base}/accounts`),
     api<Category[]>('GET', `${base}/categories`),
+    api<Debt[]>('GET', `${base}/debts`),
   ]);
-  const context = { me, workspace: active, base, accounts, categories };
+  const context = { me, workspace: active, base, accounts, categories, debts };
   return [context, await page.load(context)];
 }
 

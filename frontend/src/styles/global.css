@@ -141,6 +141,7 @@ main:focus {
   border-radius: var(--radius);
   background: transparent;
   font-weight: 600;
+  text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -343,7 +344,7 @@ main:focus {
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: var(--s1);
+  gap: 0;
   padding: var(--s2) var(--s2) calc(var(--s2) + env(safe-area-inset-bottom));
   background: var(--surface);
   border-block-start: 1px solid var(--rule);
@@ -456,6 +457,49 @@ section + section {
     text-underline-offset: 0.2em;
   }
 }
+.row.static {
+  cursor: default;
+}
+.late {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* Debts */
+.debt {
+  display: grid;
+  gap: var(--s2);
+}
+.debt-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--s4);
+}
+.debt progress {
+  appearance: none;
+  inline-size: 100%;
+  block-size: 0.5rem;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--paper-2);
+}
+.debt progress::-webkit-progress-bar {
+  background: var(--paper-2);
+}
+.debt progress::-webkit-progress-value {
+  background: var(--primary);
+}
+.debt progress::-moz-progress-bar {
+  background: var(--primary);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
 .empty {
   max-inline-size: 34rem;
   padding-block: var(--s7);
@@ -683,6 +727,9 @@ dialog::backdrop {
   inset-block-end: 0;
   border-block-start: 1px solid var(--rule);
   padding-block-end: calc(var(--s3) + env(safe-area-inset-bottom));
+}
+.dialog-foot {
+  flex-wrap: wrap;
 }
 .dialog-foot .primary {
   flex: 1;

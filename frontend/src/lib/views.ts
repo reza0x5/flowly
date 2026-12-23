@@ -1,4 +1,4 @@
-import type { Bucket, CategoryTotal, Transaction } from './api';
+import type { Bucket, CategoryTotal, Debt, Transaction } from './api';
 import type { Context } from './app';
 import { h } from './dom';
 import { openTransaction } from './editors';
@@ -14,6 +14,7 @@ export function transactionRow(context: Context, t: Transaction, withDate = fals
     ? `${account(t.from_account_id)} ke ${account(t.to_account_id)}`
     : account(t.account_id);
   const date = withDate && formatDate(t.transaction_date, { day: 'numeric', month: 'short' });
+  const debt = context.debts.find((d) => d.id === t.debt_id)?.name;
   const sign = { income: '+', expense: '−', transfer: '' }[t.type];
   return h(
     'li',
@@ -28,13 +29,25 @@ export function transactionRow(context: Context, t: Transaction, withDate = fals
         h(
           'span',
           { class: 'row-sub' },
-          [date, t.description && title, place].filter(Boolean).join(' · '),
+          [date, t.description && title, debt, place].filter(Boolean).join(' · '),
         ),
       ),
       h('span', { class: `num ${t.type}` }, `${sign}${rupiah(t.amount)}`),
     ),
   );
 }
+
+/** "Jatuh tempo 5 Jan 2027", or how many installments were missed. */
+export function dueStatus(debt: Debt) {
+  if (!debt.next_due_date) return null;
+  const date = formatDate(debt.next_due_date, { day: 'numeric', month: 'short', year: 'numeric' });
+  if (!debt.overdue_installments) return h('span', { class: 'row-sub' }, `Jatuh tempo ${date}`);
+  const missed = debt.monthly_amount ? `Telat ${debt.overdue_installments} cicilan` : 'Telat';
+  return h('span', { class: 'row-sub late' }, `${missed}, sejak ${date}`);
+}
+
+export const byDueDate = (a: Debt, b: Debt) =>
+  (a.next_due_date ?? '9999').localeCompare(b.next_due_date ?? '9999');
 
 export function categoryBars(items: CategoryTotal[], tone: string, link: (id: string) => string) {
   const largest = items[0]?.total ?? 1;

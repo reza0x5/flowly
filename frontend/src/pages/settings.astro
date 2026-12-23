@@ -2,7 +2,7 @@
 import App from '../layouts/App.astro';
 ---
 
-<App title="Pengaturan">
+<App title="Setelan">
   <script>
     import { api, type CategoryType } from '../lib/api';
     import { startPage, type Context } from '../lib/app';
@@ -46,7 +46,7 @@ import App from '../layouts/App.astro';
 
     startPage({
       load: async (context) => [
-        h('h1', {}, 'Pengaturan'),
+        h('h1', {}, 'Setelan'),
         h(
           'div',
           { class: 'columns even' },

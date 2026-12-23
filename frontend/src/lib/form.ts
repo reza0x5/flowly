@@ -22,11 +22,21 @@ function field(name: string, label: string, control: HTMLElement, hint = '') {
   );
 }
 
-export function textField(name: string, label: string, props: Record<string, unknown> = {}) {
-  return field(name, label, h('input', { name, type: 'text', autocomplete: 'off', ...props }));
+export function textField(
+  name: string,
+  label: string,
+  props: Record<string, unknown> = {},
+  hint = '',
+) {
+  return field(name, label, h('input', { name, type: 'text', autocomplete: 'off', ...props }), hint);
 }
 
-export function amountField(name: string, label: string, value: number | '' = '', big = false) {
+export function amountField(
+  name: string,
+  label: string,
+  value: number | '' = '',
+  { big = false, hint = '' } = {},
+) {
   const input = h('input', {
     name,
     type: 'text',
@@ -47,7 +57,7 @@ export function amountField(name: string, label: string, value: number | '' = ''
     }
     input.setSelectionRange(position, position);
   });
-  return field(name, label, input);
+  return field(name, label, input, hint);
 }
 
 export function selectField(name: string, label: string, options: Option[], value?: string) {

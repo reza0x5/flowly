@@ -1,5 +1,5 @@
 use axum::extract::State;
-use chrono::{Datelike, Days, Months, NaiveDate, Utc};
+use chrono::{Datelike, Days, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -58,10 +58,7 @@ pub async fn show(
     member: Member,
     ApiQuery(query): ApiQuery<SummaryQuery>,
 ) -> Result<ApiResponse<Summary>, AppError> {
-    let today = Utc::now()
-        .with_timezone(&state.config.app_timezone)
-        .date_naive();
-    let (first, last) = month_of(today);
+    let (first, last) = month_of(state.config.today());
     let start = validate_date("start", query.start.unwrap_or(first))?;
     let end = validate_date("end", query.end.unwrap_or(last))?;
     let days = (end - start).num_days() + 1;

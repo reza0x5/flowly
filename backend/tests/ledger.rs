@@ -143,6 +143,8 @@ async fn other_users_and_workspaces_are_out_of_reach(db: PgPool) {
     let id = owner
         .create(ws, "/transactions", entry("income", &cash, &income, 1000))
         .await;
+    let debt = json!({ "name": "Motor", "total": 100 });
+    let debt = owner.create(ws, "/debts", debt).await;
     let body = entry("income", &cash, &income, 1);
 
     let resources = [
@@ -158,6 +160,12 @@ async fn other_users_and_workspaces_are_out_of_reach(db: PgPool) {
         ),
         (Method::PUT, format!("/transactions/{id}"), body.clone()),
         (Method::DELETE, format!("/transactions/{id}"), Value::Null),
+        (
+            Method::PUT,
+            format!("/debts/{debt}"),
+            json!({ "name": "x", "total": 1 }),
+        ),
+        (Method::DELETE, format!("/debts/{debt}"), Value::Null),
     ];
     let collections = [
         (Method::PATCH, String::new(), json!({ "name": "x" })),
@@ -175,6 +183,12 @@ async fn other_users_and_workspaces_are_out_of_reach(db: PgPool) {
         ),
         (Method::GET, "/transactions".to_string(), Value::Null),
         (Method::GET, "/summary".to_string(), Value::Null),
+        (Method::GET, "/debts".to_string(), Value::Null),
+        (
+            Method::POST,
+            "/debts".to_string(),
+            json!({ "name": "x", "total": 1 }),
+        ),
         (Method::POST, "/transactions".to_string(), body.clone()),
     ];
     for (method, path, body) in resources.iter().chain(&collections) {
@@ -445,5 +459,101 @@ async fn summary_matches_hand_calculated_totals(db: PgPool) {
         let path = format!("/summary?{query}");
         let reply = user.call(Method::GET, ws, &path, Value::Null).await;
         assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{query}");
+    }
+}
+
+#[sqlx::test(migrator = "flowly::MIGRATOR")]
+async fn debt_follows_its_payments(db: PgPool) {
+    let user = User::register(&db, "a@example.com").await;
+    let ws = &user.personal;
+    let cash = user.account(ws, "Tunai", 1000).await;
+    let expense = user.category(ws, "expense").await;
+    let body = json!({
+        "name": "Motor", "total": 900, "monthly_amount": 300, "first_due_date": "2020-01-31"
+    });
+    let debt = user.create(ws, "/debts", body).await;
+    let elsewhere = json!({ "name": "Modal", "total": 5 });
+    let elsewhere = user.create(&user.business, "/debts", elsewhere).await;
+    let pay = |amount: i64, debt: &str| {
+        let mut body = entry("expense", &cash, &expense, amount);
+        body["debt_id"] = json!(debt);
+        body
+    };
+
+    let id = user.create(ws, "/transactions", pay(400, &debt)).await;
+    user.create(ws, "/transactions", entry("expense", &cash, &expense, 50))
+        .await;
+    let state = user.get(ws, "/debts").await[0].clone();
+    assert_eq!(
+        (&state["paid"], &state["remaining"]),
+        (&json!(400), &json!(500))
+    );
+    assert_eq!(state["next_amount"], 200);
+    assert_eq!(state["next_due_date"], "2020-02-29");
+    assert_eq!(state["overdue_installments"], 2);
+    assert_eq!(user.balance(&cash).await, 550);
+
+    let history = user.get(ws, &format!("/transactions?debt_id={debt}")).await;
+    assert_eq!(history["items"].as_array().unwrap().len(), 1);
+    assert_eq!(history["items"][0]["debt_id"], debt);
+
+    let reply = user
+        .call(Method::POST, ws, "/transactions", pay(1, &elsewhere))
+        .await;
+    assert_eq!(reply.body["error"]["details"]["field"], "debt_id");
+
+    let path = format!("/transactions/{id}");
+    user.call(Method::PUT, ws, &path, pay(900, &debt)).await;
+    let state = user.get(ws, "/debts").await[0].clone();
+    assert_eq!(
+        (&state["remaining"], &state["next_due_date"]),
+        (&json!(0), &Value::Null)
+    );
+
+    // Deleting the debt keeps the money that was really spent.
+    let reply = user
+        .call(Method::DELETE, ws, &format!("/debts/{debt}"), Value::Null)
+        .await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT);
+    assert_eq!(user.balance(&cash).await, 50);
+    let all = user.get(ws, "/transactions").await;
+    assert_eq!(all["items"].as_array().unwrap().len(), 2);
+    assert!(
+        all["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["debt_id"].is_null())
+    );
+}
+
+#[sqlx::test(migrator = "flowly::MIGRATOR")]
+async fn invalid_debts_are_rejected(db: PgPool) {
+    let user = User::register(&db, "a@example.com").await;
+    for (field, body) in [
+        ("name", json!({ "name": " ", "total": 1 })),
+        ("total", json!({ "name": "x", "total": 0 })),
+        (
+            "monthly_amount",
+            json!({ "name": "x", "total": 5, "monthly_amount": 6 }),
+        ),
+        (
+            "monthly_amount",
+            json!({ "name": "x", "total": 1201, "monthly_amount": 1 }),
+        ),
+        (
+            "first_due_date",
+            json!({ "name": "x", "total": 5, "monthly_amount": 1 }),
+        ),
+        (
+            "first_due_date",
+            json!({ "name": "x", "total": 5, "first_due_date": "9999-01-01" }),
+        ),
+    ] {
+        let reply = user
+            .call(Method::POST, &user.personal, "/debts", body)
+            .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{field}");
+        assert_eq!(reply.body["error"]["details"]["field"], field);
     }
 }

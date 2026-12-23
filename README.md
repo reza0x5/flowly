@@ -11,7 +11,7 @@ transaction history.
   [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
 
 **Current status:** the app works end to end in development: accounts,
-categories, transactions, and the dashboard, for separate personal and business
+categories, transactions, debts with monthly installments, and the dashboard, for separate personal and business
 workspaces. Self-host packaging (stage 4 of the plan) is not done yet, so there
 is no supported production install.
 

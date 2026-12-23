@@ -10,7 +10,7 @@ use crate::{
     handlers::{
         accounts,
         auth::{login_handler, logout_handler, me_handler, register_handler},
-        categories,
+        categories, debts,
         health::health,
         summary,
         transactions, workspaces,
@@ -60,6 +60,14 @@ fn api_routes(state: &AppState) -> Router<AppState> {
         .route(
             "/workspaces/{workspace_id}/transactions/{id}",
             put(transactions::replace).delete(transactions::delete),
+        )
+        .route(
+            "/workspaces/{workspace_id}/debts",
+            get(debts::list).post(debts::create),
+        )
+        .route(
+            "/workspaces/{workspace_id}/debts/{id}",
+            put(debts::replace).delete(debts::delete),
         )
         .route("/workspaces/{workspace_id}/summary", get(summary::show))
         .layer(from_fn_with_state(state.clone(), csrf_middleware))

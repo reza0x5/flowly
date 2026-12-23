@@ -9,7 +9,7 @@ import App from '../layouts/App.astro';
     import { h } from '../lib/dom';
     import { ACCOUNT_TYPES, openAccount, openTransaction } from '../lib/editors';
     import { formatDate, periodRange, rupiah, type Unit } from '../lib/format';
-    import { cashFlowChart, categoryBars, transactionRow } from '../lib/views';
+    import { byDueDate, cashFlowChart, categoryBars, dueStatus, transactionRow } from '../lib/views';
 
     let unit: Unit = 'month';
     let offset = 0;
@@ -57,7 +57,7 @@ import App from '../layouts/App.astro';
     startPage({
       onSwitch: () => (offset = 0),
       load: async (context) => {
-        const { base, accounts } = context;
+        const { base, accounts, debts } = context;
         const { start, end } = periodRange(unit, offset, new Date());
         const [summary, recent] = await Promise.all([
           api<Summary>('GET', `${base}/summary?start=${start}&end=${end}`),
@@ -82,6 +82,8 @@ import App from '../layouts/App.astro';
         const active = accounts.filter((a) => a.is_active);
         const archived = accounts.filter((a) => !a.is_active);
         const archivedBalance = archived.reduce((sum, a) => sum + a.balance, 0);
+        const debtLeft = debts.reduce((sum, d) => sum + d.remaining, 0);
+        const upcoming = debts.filter((d) => d.next_due_date).sort(byDueDate).slice(0, 3);
         const figure = (label: string, value: number, tone = '') =>
           h('div', {}, h('dt', { class: tone && `key ${tone}` }, label), h('dd', { class: 'num' }, rupiah(value)));
 
@@ -92,7 +94,26 @@ import App from '../layouts/App.astro';
             { class: 'balance' },
             h('p', {}, 'Total saldo'),
             h('p', { class: 'balance-figure num' }, rupiah(summary.total_balance)),
+            debtLeft > 0 && h('p', {}, h('a', { href: '/debts' }, 'Sisa hutang ', h('span', { class: 'num' }, rupiah(debtLeft)))),
           ),
+          upcoming.length > 0 &&
+            h(
+              'section',
+              {},
+              h('h2', {}, 'Tagihan terdekat'),
+              h(
+                'ul',
+                { class: 'rows' },
+                ...upcoming.map((d) =>
+                  h(
+                    'li',
+                    { class: 'row static' },
+                    h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, d.name), h('span', { class: 'num' }, rupiah(d.next_amount!)), dueStatus(d)),
+                    h('button', { type: 'button', class: 'btn', 'aria-label': `Bayar ${d.name}`, onclick: () => openTransaction(context, undefined, d) }, 'Bayar'),
+                  ),
+                ),
+              ),
+            ),
           h(
             'div',
             { class: 'columns' },
@@ -155,7 +176,7 @@ import App from '../layouts/App.astro';
               ),
             ),
           ),
-        ];
+        ].filter((node): node is HTMLElement => Boolean(node));
       },
     });
   </script>

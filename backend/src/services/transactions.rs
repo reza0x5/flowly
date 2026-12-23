@@ -7,7 +7,7 @@ use crate::{
     errors::AppError,
     models::{CategoryType, Transaction, TransactionType},
     repositories::{
-        accounts, categories,
+        accounts, categories, debts,
         transactions::{self, TransactionRow},
     },
     validation::invalid,
@@ -36,6 +36,8 @@ enum Kind {
     Expense {
         account_id: Uuid,
         category_id: Uuid,
+        /// Marks the expense as a payment for this debt.
+        debt_id: Option<Uuid>,
     },
     Transfer {
         from_account_id: Uuid,
@@ -79,6 +81,7 @@ async fn validate(
         r#type: TransactionType::Transfer,
         account_id: None,
         category_id: None,
+        debt_id: None,
         from_account_id: None,
         to_account_id: None,
         amount: input.amount,
@@ -97,7 +100,9 @@ async fn validate(
         Kind::Expense {
             account_id,
             category_id,
+            debt_id,
         } => {
+            row.debt_id = debt_id;
             row.r#type = TransactionType::Expense;
             row.account_id = Some(account_id);
             row.category_id = Some(category_id);
@@ -140,6 +145,12 @@ async fn validate(
         if !categories::is_selectable(pool, workspace_id, id, category_type, keep).await? {
             return Err(invalid("category_id", "Category is not available"));
         }
+    }
+
+    if let Some(id) = row.debt_id
+        && !debts::exists(pool, workspace_id, id).await?
+    {
+        return Err(invalid("debt_id", "Debt is not available"));
     }
 
     Ok(row)

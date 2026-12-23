@@ -30,11 +30,26 @@ export interface Transaction {
   type: TransactionType;
   account_id: string | null;
   category_id: string | null;
+  debt_id: string | null;
   from_account_id: string | null;
   to_account_id: string | null;
   amount: number;
   description: string | null;
   transaction_date: string;
+}
+export interface Debt {
+  id: string;
+  name: string;
+  total: number;
+  monthly_amount: number | null;
+  first_due_date: string | null;
+  paid: number;
+  remaining: number;
+  installments: number;
+  installments_paid: number;
+  next_amount: number | null;
+  next_due_date: string | null;
+  overdue_installments: number;
 }
 export interface TransactionPage {
   items: Transaction[];
@@ -82,6 +97,10 @@ const FIELD_MESSAGES: Record<string, string> = {
   category_id: 'Pilih kategori yang masih aktif.',
   from_account_id: 'Pilih akun asal yang masih aktif.',
   to_account_id: 'Pilih akun tujuan yang aktif dan berbeda dari akun asal.',
+  debt_id: 'Hutang ini tidak ditemukan. Mungkin sudah dihapus.',
+  total: 'Isi total antara Rp1 dan Rp1 triliun.',
+  monthly_amount: 'Cicilan tidak boleh melebihi total, dan paling lama 1.200 bulan.',
+  first_due_date: 'Isi tanggal jatuh tempo pertama, antara tahun 1900 dan 2200.',
   end: 'Tanggal akhir tidak boleh sebelum tanggal awal.',
 };
 

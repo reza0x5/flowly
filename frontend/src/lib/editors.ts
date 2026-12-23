@@ -5,6 +5,7 @@ import {
   type AccountType,
   type Category,
   type CategoryType,
+  type Debt,
   type Transaction,
   type TransactionType,
   type Workspace,
@@ -99,14 +100,62 @@ export function openWorkspace({ base, workspace }: Context) {
   });
 }
 
+export function openDebt({ base }: Context, debt?: Debt) {
+  const path = `${base}/debts/${debt?.id}`;
+  openForm({
+    title: debt ? 'Ubah hutang' : 'Hutang baru',
+    body: [
+      textField('name', 'Nama hutang', {
+        value: debt?.name ?? '',
+        placeholder: 'Cicilan motor, pinjam ke Budi',
+        maxlength: 100,
+        required: true,
+      }),
+      amountField('total', 'Total yang harus dibayar (Rp)', debt?.total ?? '', {
+        hint: debt
+          ? 'Termasuk bunga dan yang sudah dibayar lewat Flowly.'
+          : 'Termasuk bunga. Kalau hutangnya sudah berjalan, isi sisanya saja.',
+      }),
+      amountField('monthly_amount', 'Cicilan per bulan (Rp, opsional)', debt?.monthly_amount ?? '', {
+        hint: 'Kosongkan kalau dibayar sekaligus atau tidak rutin.',
+      }),
+      textField(
+        'first_due_date',
+        'Jatuh tempo pertama',
+        { type: 'date', value: debt?.first_due_date ?? '' },
+        'Wajib untuk cicilan. Bulan berikutnya mengikuti tanggal ini.',
+      ),
+    ],
+    submit: async (data) => {
+      const body = {
+        name: data.get('name'),
+        total: parseAmount(String(data.get('total'))),
+        monthly_amount: parseAmount(String(data.get('monthly_amount'))) || null,
+        first_due_date: data.get('first_due_date') || null,
+      };
+      await (debt ? api('PUT', path, body) : api('POST', `${base}/debts`, body));
+      await done('Hutang tersimpan');
+    },
+    extra: debt && {
+      label: 'Hapus',
+      confirm: 'Hapus? Riwayat bayar tetap ada',
+      action: async () => {
+        await api('DELETE', path);
+        await done('Hutang dihapus');
+      },
+    },
+  });
+}
+
 const TRANSACTION_TYPES: Record<TransactionType, string> = {
   expense: 'Keluar',
   income: 'Masuk',
   transfer: 'Transfer',
 };
 
-export function openTransaction(context: Context, existing?: Transaction) {
-  const { base, workspace, accounts, categories } = context;
+/** `paying` prefills a new expense with the next installment of a debt. */
+export function openTransaction(context: Context, existing?: Transaction, paying?: Debt) {
+  const { base, workspace, accounts, categories, debts } = context;
   if (!existing && !accounts.some((a) => a.is_active)) {
     openAccount(context);
     return;
@@ -140,14 +189,31 @@ export function openTransaction(context: Context, existing?: Transaction) {
     const options = categories
       .filter((c) => c.type === type && (c.is_active || c.id === existing?.category_id))
       .map((c) => ({ value: c.id, label: c.name }));
+    const category =
+      existing?.category_id ??
+      (paying && options.find((o) => o.label.toLowerCase() === 'cicilan')?.value);
+    const debtId = existing?.debt_id ?? paying?.id;
+    const debtOptions = debts
+      .filter((d) => d.remaining > 0 || d.id === debtId)
+      .map((d) => ({ value: d.id, label: `${d.name} · sisa ${rupiah(d.remaining)}` }));
     details.replaceChildren(
-      choiceField('category_id', 'Kategori', options, existing?.category_id ?? undefined, 'chips'),
+      choiceField('category_id', 'Kategori', options, category ?? undefined, 'chips'),
       selectField(
         'account_id',
         type === 'income' ? 'Masuk ke akun' : 'Dari akun',
         accountOptions,
         firstAccount,
       ),
+      ...(type === 'expense' && debtOptions.length
+        ? [
+            selectField(
+              'debt_id',
+              'Untuk bayar hutang',
+              [{ value: '', label: 'Bukan bayar hutang' }, ...debtOptions],
+              debtId,
+            ),
+          ]
+        : []),
     );
   }
 
@@ -158,6 +224,7 @@ export function openTransaction(context: Context, existing?: Transaction) {
       amount: parseAmount(String(data.get('amount'))),
       account_id: id('account_id'),
       category_id: id('category_id'),
+      debt_id: id('debt_id'),
       from_account_id: id('from_account_id'),
       to_account_id: id('to_account_id'),
       transaction_date: data.get('transaction_date'),
@@ -168,10 +235,10 @@ export function openTransaction(context: Context, existing?: Transaction) {
   const type = existing?.type ?? 'expense';
   renderDetails(type);
   const form = openForm({
-    title: existing ? 'Ubah transaksi' : 'Catat transaksi',
+    title: existing ? 'Ubah transaksi' : paying ? `Bayar ${paying.name}` : 'Catat transaksi',
     body: [
       choiceField('type', 'Jenis', toOptions(TRANSACTION_TYPES), type, 'segment'),
-      amountField('amount', 'Nominal (Rp)', existing?.amount ?? '', true),
+      amountField('amount', 'Nominal (Rp)', existing?.amount ?? paying?.next_amount ?? '', { big: true }),
       warning,
       details,
       h(

@@ -12,7 +12,7 @@ import App from '../layouts/App.astro';
     import { formatDate } from '../lib/format';
     import { transactionRow } from '../lib/views';
 
-    const FILTERS = ['type', 'account_id', 'category_id', 'start', 'end'];
+    const FILTERS = ['type', 'account_id', 'category_id', 'debt_id', 'start', 'end'];
     const params = new URLSearchParams(location.search);
     let filters = new Map(FILTERS.flatMap((key) => (params.get(key) ? [[key, params.get(key)!]] : [])));
 
@@ -24,7 +24,7 @@ import App from '../layouts/App.astro';
       history.replaceState(null, '', query ? `?${query}` : location.pathname);
     }
 
-    function filterForm({ accounts, categories }: Context) {
+    function filterForm({ accounts, categories, debts }: Context) {
       const all = (label: string, options: Option[]) => [{ value: '', label }, ...options];
       const archived = (item: { name: string; is_active: boolean }) =>
         item.is_active ? item.name : `${item.name} (arsip)`;
@@ -54,6 +54,8 @@ import App from '../layouts/App.astro';
           ),
           filters.get('category_id'),
         ),
+        debts.length > 0 &&
+          selectField('debt_id', 'Hutang', all('Semua hutang', debts.map((d) => ({ value: d.id, label: d.name }))), filters.get('debt_id')),
         textField('start', 'Dari tanggal', { type: 'date', value: filters.get('start') ?? '' }),
         textField('end', 'Sampai tanggal', { type: 'date', value: filters.get('end') ?? '' }),
       );

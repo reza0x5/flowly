@@ -58,7 +58,7 @@ async fn register_login_me_logout_flow(db: PgPool) {
     assert_eq!(
         counts,
         [
-            ("business", "expense", 10),
+            ("business", "expense", 11),
             ("business", "income", 4),
             ("personal", "expense", 12),
             ("personal", "income", 7),
