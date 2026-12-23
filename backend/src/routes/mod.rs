@@ -12,6 +12,7 @@ use crate::{
         auth::{login_handler, logout_handler, me_handler, register_handler},
         categories,
         health::health,
+        summary,
         transactions, workspaces,
     },
     middleware::auth::csrf::csrf_middleware,
@@ -60,5 +61,6 @@ fn api_routes(state: &AppState) -> Router<AppState> {
             "/workspaces/{workspace_id}/transactions/{id}",
             put(transactions::replace).delete(transactions::delete),
         )
+        .route("/workspaces/{workspace_id}/summary", get(summary::show))
         .layer(from_fn_with_state(state.clone(), csrf_middleware))
 }

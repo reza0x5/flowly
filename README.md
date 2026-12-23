@@ -10,10 +10,10 @@ transaction history.
 - Future homelab deployment, migration, and backup notes:
   [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
 
-**Current status:** the foundation is done: database schema, configuration,
-registration, login, logout, `/auth/me`, CSRF protection, and health check.
-The workspace, account, category, and transaction APIs are done too (see the
-API table in the plan). The summary API and the UI are not built yet.
+**Current status:** the app works end to end in development: accounts,
+categories, transactions, and the dashboard, for separate personal and business
+workspaces. Self-host packaging (stage 4 of the plan) is not done yet, so there
+is no supported production install.
 
 ## Stack
 

@@ -59,7 +59,7 @@ Uang yang pindah dari usaha ke pribadi dicatat dua kali: "Ambilan Pemilik" di Us
 
 ## API
 
-Semua di bawah `/api/v1`. Semua sudah jadi kecuali `summary`.
+Semua di bawah `/api/v1`. Semua sudah jadi.
 
 | Method | Path | Fungsi |
 | --- | --- | --- |
@@ -83,7 +83,7 @@ Daftar workspace sudah tersedia di `/auth/me`.
 | `/transactions` | Daftar, filter, serta form tambah dan ubah |
 | `/settings` | Akun, kategori, nama workspace, keluar |
 
-Tombol "Catat" dan pemilih Pribadi/Usaha selalu terlihat. Astro statis dengan TypeScript biasa, tanpa framework UI. Grafik memakai SVG buatan sendiri. Setiap halaman menangani keadaan memuat, kosong, dan gagal.
+Tombol "Catat" dan pemilih Pribadi/Usaha selalu terlihat. Astro statis dengan TypeScript biasa, tanpa framework UI. Grafik memakai HTML dan CSS biasa: pengeluaran per hari di mode Bulan, masuk dan keluar per bulan di mode Tahun. Semua aset, termasuk font, disajikan dari server sendiri; tidak ada permintaan ke pihak lain. Setiap halaman menangani keadaan memuat, kosong, dan gagal.
 
 ## Tahapan
 
@@ -97,11 +97,11 @@ Workspace, akun, kategori, dan transaksi.
 
 Selesai kalau test membuktikan: saldo benar setelah tambah, ubah, dan hapus; transfer tidak mengubah total; user A tidak bisa membaca atau mengubah data user B; akun dan kategori dari workspace lain ditolak.
 
-### 2. API ringkasan
+### 2. API ringkasan: selesai
 
 Selesai kalau semua angka cocok dengan data uji yang dihitung manual, termasuk batas tanggal, transfer, dan akun arsip.
 
-### 3. Frontend
+### 3. Frontend: selesai
 
 Template bawaan Astro dibuang, lalu semua halaman di atas dibangun.
 

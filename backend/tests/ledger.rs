@@ -174,6 +174,7 @@ async fn other_users_and_workspaces_are_out_of_reach(db: PgPool) {
             json!({ "name": "x", "type": "income" }),
         ),
         (Method::GET, "/transactions".to_string(), Value::Null),
+        (Method::GET, "/summary".to_string(), Value::Null),
         (Method::POST, "/transactions".to_string(), body.clone()),
     ];
     for (method, path, body) in resources.iter().chain(&collections) {
@@ -368,4 +369,81 @@ async fn workspace_can_be_renamed(db: PgPool) {
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     assert_eq!(reply.body["data"]["name"], "Toko Budi");
     assert_eq!(reply.body["data"]["type"], "business");
+}
+
+#[sqlx::test(migrator = "flowly::MIGRATOR")]
+async fn summary_matches_hand_calculated_totals(db: PgPool) {
+    let user = User::register(&db, "a@example.com").await;
+    let ws = &user.personal;
+    let cash = user.account(ws, "Tunai", 1000).await;
+    let bank = user.account(ws, "Bank", 0).await;
+    let income = user.category(ws, "income").await;
+    let expense = user.category(ws, "expense").await;
+    for (date, mut body) in [
+        ("2026-11-30", entry("income", &cash, &income, 7)),
+        ("2026-12-01", entry("income", &cash, &income, 500)),
+        ("2026-12-31", entry("income", &bank, &income, 40)),
+        ("2026-12-31", entry("expense", &cash, &expense, 200)),
+        ("2026-12-15", transfer(&cash, &bank, 300)),
+        ("2027-01-01", entry("expense", &cash, &expense, 9)),
+    ] {
+        body["transaction_date"] = json!(date);
+        user.create(ws, "/transactions", body).await;
+    }
+    let archive = json!({ "is_active": false });
+    user.call(Method::PATCH, ws, &format!("/accounts/{bank}"), archive)
+        .await;
+
+    let month = user
+        .get(ws, "/summary?start=2026-12-01&end=2026-12-31")
+        .await;
+    assert_eq!(month["total_balance"], 1000 + 7 + 500 + 40 - 200 - 9);
+    assert_eq!(month["total_income"], 540);
+    assert_eq!(month["total_expense"], 200);
+    assert_eq!(month["net_cash_flow"], 340);
+    assert_eq!(month["group_by"], "day");
+    let series = month["series"].as_array().unwrap();
+    assert_eq!(series.len(), 31);
+    assert_eq!(
+        series[0],
+        json!({ "date": "2026-12-01", "income": 500, "expense": 0 })
+    );
+    assert_eq!(
+        series[14],
+        json!({ "date": "2026-12-15", "income": 0, "expense": 0 })
+    );
+    assert_eq!(
+        series[30],
+        json!({ "date": "2026-12-31", "income": 40, "expense": 200 })
+    );
+    assert_eq!(month["income_by_category"][0]["total"], 540);
+    assert_eq!(month["expense_by_category"][0]["category_id"], expense);
+    assert_eq!(month["expense_by_category"].as_array().unwrap().len(), 1);
+
+    // Partial months must not leak transactions from outside the range.
+    let wide = user
+        .get(ws, "/summary?start=2026-11-30&end=2027-02-15")
+        .await;
+    assert_eq!(wide["group_by"], "month");
+    assert_eq!(
+        wide["series"],
+        json!([
+            { "date": "2026-11-01", "income": 7, "expense": 0 },
+            { "date": "2026-12-01", "income": 540, "expense": 200 },
+            { "date": "2027-01-01", "income": 0, "expense": 9 },
+            { "date": "2027-02-01", "income": 0, "expense": 0 },
+        ])
+    );
+
+    let other = user.get(&user.business, "/summary").await;
+    assert_eq!(other["total_balance"], 0);
+    assert_eq!(other["income_by_category"], json!([]));
+    for query in [
+        "start=2026-12-02&end=2026-12-01",
+        "start=2000-01-01&end=2026-01-01",
+    ] {
+        let path = format!("/summary?{query}");
+        let reply = user.call(Method::GET, ws, &path, Value::Null).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{query}");
+    }
 }

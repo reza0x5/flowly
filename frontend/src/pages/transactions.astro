@@ -1,0 +1,146 @@
+---
+import App from '../layouts/App.astro';
+---
+
+<App title="Transaksi">
+  <script>
+    import { api, type Transaction, type TransactionPage } from '../lib/api';
+    import { refresh, startPage, type Context } from '../lib/app';
+    import { h, toast } from '../lib/dom';
+    import { openTransaction } from '../lib/editors';
+    import { selectField, textField, type Option } from '../lib/form';
+    import { formatDate } from '../lib/format';
+    import { transactionRow } from '../lib/views';
+
+    const FILTERS = ['type', 'account_id', 'category_id', 'start', 'end'];
+    const params = new URLSearchParams(location.search);
+    let filters = new Map(FILTERS.flatMap((key) => (params.get(key) ? [[key, params.get(key)!]] : [])));
+
+    let filterOpen = false;
+
+    function setFilters(next: Map<string, string>) {
+      filters = next;
+      const query = new URLSearchParams([...filters]).toString();
+      history.replaceState(null, '', query ? `?${query}` : location.pathname);
+    }
+
+    function filterForm({ accounts, categories }: Context) {
+      const all = (label: string, options: Option[]) => [{ value: '', label }, ...options];
+      const archived = (item: { name: string; is_active: boolean }) =>
+        item.is_active ? item.name : `${item.name} (arsip)`;
+      const form = h(
+        'form',
+        { class: 'filters' },
+        selectField(
+          'type',
+          'Jenis',
+          all('Semua jenis', [
+            { value: 'expense', label: 'Keluar' },
+            { value: 'income', label: 'Masuk' },
+            { value: 'transfer', label: 'Transfer' },
+          ]),
+          filters.get('type'),
+        ),
+        selectField('account_id', 'Akun', all('Semua akun', accounts.map((a) => ({ value: a.id, label: archived(a) }))), filters.get('account_id')),
+        selectField(
+          'category_id',
+          'Kategori',
+          all(
+            'Semua kategori',
+            categories.map((c) => ({
+              value: c.id,
+              label: `${archived(c)} · ${c.type === 'income' ? 'masuk' : 'keluar'}`,
+            })),
+          ),
+          filters.get('category_id'),
+        ),
+        textField('start', 'Dari tanggal', { type: 'date', value: filters.get('start') ?? '' }),
+        textField('end', 'Sampai tanggal', { type: 'date', value: filters.get('end') ?? '' }),
+      );
+      form.addEventListener('submit', (event) => event.preventDefault());
+      form.addEventListener('change', () => {
+        const entries = [...new FormData(form)] as [string, string][];
+        setFilters(new Map(entries.filter(([, value]) => value)));
+        void refresh();
+      });
+      const box = h(
+        'details',
+        { class: 'filter-box', open: filterOpen },
+        h('summary', {}, filters.size ? `Filter (${filters.size} aktif)` : 'Filter'),
+        form,
+      );
+      box.addEventListener('toggle', () => (filterOpen = box.open));
+      const clear = () => {
+        setFilters(new Map());
+        void refresh();
+      };
+      return h(
+        'div',
+        {},
+        box,
+        filters.size > 0 && h('button', { type: 'button', class: 'btn', onclick: clear }, 'Hapus filter'),
+      );
+    }
+
+    /** Appends rows under date headings, continuing the last day across pages. */
+    function appendRows(list: HTMLElement, context: Context, items: Transaction[]) {
+      for (const t of items) {
+        let day = list.lastElementChild as HTMLElement | null;
+        if (day?.dataset.date !== t.transaction_date) {
+          const label = formatDate(t.transaction_date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+          day = h('section', { class: 'day', 'data-date': t.transaction_date }, h('h2', {}, label), h('ul', { class: 'rows' }));
+          list.append(day);
+        }
+        day!.lastElementChild!.append(transactionRow(context, t));
+      }
+    }
+
+    startPage({
+      onSwitch: () => setFilters(new Map()),
+      load: async (context) => {
+        const query = new URLSearchParams([...filters]);
+        const fetchPage = (page: number) => {
+          query.set('page', String(page));
+          return api<TransactionPage>('GET', `${context.base}/transactions?${query}`);
+        };
+        const head = [h('h1', {}, 'Transaksi'), filterForm(context)];
+        const { start, end } = Object.fromEntries(filters);
+        if (start && end && start > end) {
+          return [...head, h('p', { class: 'form-error', role: 'alert' }, 'Tanggal akhir tidak boleh sebelum tanggal awal.')];
+        }
+        const first = await fetchPage(1);
+        if (!first.items.length) {
+          return [
+            ...head,
+            h(
+              'section',
+              { class: 'empty' },
+              h('h2', {}, filters.size ? 'Tidak ada yang cocok' : 'Belum ada transaksi'),
+              h('p', {}, filters.size ? 'Ubah atau hapus filter untuk melihat transaksi lain.' : 'Catat pengeluaran atau pemasukan pertama di ruang ini.'),
+              !filters.size && h('button', { type: 'button', class: 'btn primary', onclick: () => openTransaction(context) }, 'Catat transaksi'),
+            ),
+          ];
+        }
+
+        const list = h('div', {});
+        appendRows(list, context, first.items);
+        let page = 1;
+        const more = h('button', { type: 'button', class: 'btn more' }, 'Muat lebih banyak');
+        more.addEventListener('click', async () => {
+          more.disabled = true;
+          try {
+            const next = await fetchPage(page + 1);
+            page++;
+            appendRows(list, context, next.items);
+            if (!next.has_more) more.remove();
+          } catch (error) {
+            toast((error as Error).message);
+          } finally {
+            more.disabled = false;
+          }
+        });
+        return first.has_more ? [...head, list, more] : [...head, list];
+      },
+    });
+  </script>
+</App>
