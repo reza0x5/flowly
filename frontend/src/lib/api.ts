@@ -114,7 +114,7 @@ function toError(status: number, path: string, code?: string, field?: string): A
   if (status === 429) return new ApiError('Terlalu banyak percobaan masuk. Coba lagi 15 menit lagi.');
   if (code === 'FORBIDDEN') return new ApiError('Pendaftaran di server ini sudah ditutup.');
   if (status === 403) {
-    return new ApiError('Alamat ini belum diizinkan server. Periksa TRUSTED_ORIGINS.');
+    return new ApiError('Alamat ini belum diizinkan server. Samakan FLOWLY_URL di file .env server dengan alamat di browser.');
   }
   if (status === 404) return new ApiError('Data tidak ditemukan. Mungkin sudah dihapus.');
   if (status === 409) {

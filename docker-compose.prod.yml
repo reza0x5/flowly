@@ -20,6 +20,8 @@ services:
       start_period: 5s
 
   app:
+    image: ghcr.io/reza0x5/flowly:${FLOWLY_VERSION:-latest}
+    # Used with --build, or when the image cannot be downloaded.
     build:
       context: .
       dockerfile: backend/Dockerfile

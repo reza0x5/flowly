@@ -9,7 +9,8 @@ Cakupan: semua kode di `backend/src`, migrasi, Dockerfile, Compose, dan contoh e
 - **Selesai:** semua temuan kritis dan tinggi (1-11), serta 12-15, 17, 19, 20, 21, 22, 24, dan 25.
 - **Sebagian:** 23. Sesi kedaluwarsa milik user dihapus saat user itu login; belum ada pembersihan berkala.
 - **Selesai di tahap 4:** 16 (rate limit), 18 (penyajian frontend).
-- **Terbuka:** 26 (`chrono`).
+- **Terbuka:** 26 (`chrono`). `chrono` dan `chrono-tz` tidak lagi dipelihara, tetapi belum ada kerentanan yang diketahui (`cargo audit`, 2026-12-23).
+- **Dependensi frontend:** `npm audit` melaporkan 5 peringatan dari `svgo`, alat yang dibawa Astro. Paket ini hanya berjalan saat build dan tidak ikut ke browser. Satu-satunya perbaikan otomatis menurunkan Astro ke versi 5, jadi tunggu perbaikan dari Astro.
 
 Nomor baris di bawah mengacu pada kode sebelum perbaikan.
 

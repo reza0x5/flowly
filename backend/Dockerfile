@@ -23,6 +23,9 @@ RUN apt-get update \
     && groupadd --system --gid 10001 flowly \
     && useradd --system --uid 10001 --gid flowly --home-dir /nonexistent --shell /usr/sbin/nologin flowly
 
+LABEL org.opencontainers.image.source="https://github.com/reza0x5/flowly" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+
 WORKDIR /app
 COPY --from=backend-build /build/backend/target/release/flowly /app/flowly
 COPY --from=frontend-build /build/frontend/dist /app/frontend/dist
