@@ -27,7 +27,7 @@ without changing the development workflow.
 `backend/Dockerfile` is a multi-stage build from the repository root. It builds
 the Astro static frontend (`frontend/`) and the Rust + Axum backend
 (`backend/`), then produces a minimal Debian runtime image containing the
-backend binary, embedded migrations, and `frontend/dist`. This matches the PRD
+backend binary, embedded migrations, and `frontend/dist`. This matches the planned
 architecture: one Axum application serves `/api/v1/*` and the static frontend
 in production. `docker-compose.prod.yml` runs two services, `db` and `app`, on
 an internal Docker network:

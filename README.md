@@ -5,17 +5,14 @@ It keeps Personal and Business financial contexts separate, records income,
 expenses, and transfers, and derives account balances and reports from
 transaction history.
 
-- Product contract and full requirements: [`PRD.md`](PRD.md)
-- Implementation plan, decisions, and remaining phases:
-  [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
+- Product scope, decisions, and roadmap: [`docs/PLAN.md`](docs/PLAN.md)
+- Backend audit and open findings: [`docs/AUDIT.md`](docs/AUDIT.md)
 - Future homelab deployment, migration, and backup notes:
   [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
 
-**Current status:** Phase 0 (project foundation) is accepted. Phase 1
-(database foundation / PRD milestone M2) is implemented and verified:
-PostgreSQL schema, SQLx migrations, constraints, indexes, migration tests, and
-future deployment preparation. Authentication, transaction APIs, and product
-UI features are not implemented yet; Phase 2 has not started.
+**Current status:** the foundation is done: database schema, configuration,
+registration, login, logout, `/auth/me`, CSRF protection, and health check.
+Account, category, transaction, and summary APIs and the UI are not built yet.
 
 ## Stack
 
@@ -217,14 +214,13 @@ Error (no stack traces, SQL, secrets, or internal details):
 | 500         | `INTERNAL_ERROR`      | Unexpected server error                          |
 | 503         | `SERVICE_UNAVAILABLE` | Dependency (database) unavailable                |
 
-Implemented endpoint: `GET /api/v1/health` (checks database connectivity;
+Implemented endpoints: `POST /api/v1/auth/register`,
+`POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`,
+and `GET /api/v1/health` (checks database connectivity;
 returns 503 with the error envelope if unreachable). Request bodies are capped
 at 1 MiB.
 
-## Future authentication and CSRF decisions (not implemented yet)
-
-Phase 2 must implement these decisions; they are documented here and in the
-implementation plan so they are not lost:
+## Authentication and CSRF
 
 - Session cookies are `HttpOnly` and `SameSite=Lax`; `Secure` is required in
   production (already enforced by configuration validation).
@@ -242,7 +238,8 @@ implementation plan so they are not lost:
 - Passwords use Argon2id hashing, and session tokens come from a
   cryptographically secure random generator.
 
-`TRUSTED_ORIGINS` / auth middleware are not implemented in Phase 1.
+`TRUSTED_ORIGINS` is required at startup; unsafe requests from any other origin
+receive `403 CSRF_INVALID`.
 
 ## Deployment preparation (homelab)
 
@@ -257,7 +254,7 @@ and remaining prerequisites.
   with the persistent `flowly_pgdata_prod` volume, and one application image
   built by `backend/Dockerfile` from the repository root. That image compiles
   the Axum backend and the static Astro build (`npm run build`), because Axum
-  serves both `/api/v1/*` and the static frontend in production per the PRD.
+  serves both `/api/v1/*` and the static frontend in production per the plan.
 - Production Compose keeps PostgreSQL internal (no published port), puts both
   services on an internal bridge network, uses health checks and
   `restart: unless-stopped`, and takes all configuration from environment
@@ -320,13 +317,14 @@ flowly/
 ├── .env.example
 ├── .env.production.example
 ├── .gitignore
-├── PRD.md
 ├── README.md
 ├── docker-compose.yml
 ├── docker-compose.prod.yml
 ├── docs/
 │   ├── DEPLOYMENT.md
-│   └── IMPLEMENTATION_PLAN.md
+│   ├── AUDIT.md
+│   ├── IMPLEMENTATION_PLAN.md (archived)
+│   └── PLAN.md
 ├── backend/
 │   ├── Dockerfile
 │   ├── Cargo.toml
@@ -352,3 +350,7 @@ flowly/
 The former nested `backend/.git` and `frontend/.git` directories are preserved
 inside the root `.git/preserved/` archive rather than deleted; the existing
 Astro initial commit is retained in the monorepo history.
+
+## License
+
+Flowly is licensed under the [GNU AGPL v3.0](LICENSE).

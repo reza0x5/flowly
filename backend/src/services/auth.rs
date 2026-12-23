@@ -1,335 +1,245 @@
-use argon2::{Argon2, password_hash::PasswordHasher};
-use rand::Rng;
-use sha2::{Sha256, Digest};
+use argon2::{
+    Argon2,
+    password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
+};
+use chrono::{DateTime, Duration, Utc};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
-use time::OffsetDateTime;
 
 use crate::{
     errors::AppError,
-    models::{User, AuthUser, Session, WorkspaceSummary},
-    repositories::{users, sessions, workspaces},
+    models::{User, Workspace, WorkspaceType},
+    repositories::{sessions, users, workspaces},
 };
 
 const SESSION_TOKEN_BYTES: usize = 32;
+const MAX_NAME_CHARS: usize = 100;
+const MAX_EMAIL_CHARS: usize = 255;
+const MIN_PASSWORD_CHARS: usize = 8;
+const MAX_PASSWORD_CHARS: usize = 128;
 
-/// Manual hex encoding - avoid hex crate per PRD guidance
 fn hex_encode(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Hash a password using Argon2id
-pub fn hash_password(password: &[u8]) -> Result<String, AppError> {
-    let argon2 = Argon2::default();
-    let salt: [u8; 32] = rand::thread_rng().r#gen::<[u8; 32]>();
-    let password_hash = argon2
-        .hash_password(password, &salt)
-        .map_err(|e| {
-            tracing::error("Argon2 hash error: {}", e);
-            AppError::Internal("Password hashing failed".to_string())
-        })?;
-    Ok(password_hash.to_string())
+fn invalid(field: &str, message: &str) -> AppError {
+    AppError::Validation {
+        message: message.to_string(),
+        details: Some(serde_json::json!({ "field": field })),
+    }
 }
 
-/// Verify a password against its hash
-pub fn verify_password(password: &[u8], hash: &str) -> Result<(), AppError> {
-    let parsed_hash = argon2::password_hash::PasswordHash::new(hash)
-        .map_err(|e| {
-            tracing::error("Password hash parse error: {}", e);
-            AppError::Internal("Invalid password hash".to_string())
-        })?;
-    let argon2 = Argon2::default();
-    argon2
-        .verify_password(password, &parsed_hash)
-        .map_err(|e| {
-            tracing::error("Password verification error: {}", e);
-            AppError::Unauthorized("Invalid credentials".to_string())
-        })?;
+fn invalid_credentials() -> AppError {
+    AppError::Unauthorized("Invalid credentials".to_string())
+}
+
+fn validate_name(name: &str) -> Result<&str, AppError> {
+    let name = name.trim();
+    if name.is_empty()
+        || name.chars().count() > MAX_NAME_CHARS
+        || name.chars().any(char::is_control)
+    {
+        return Err(invalid("name", "Name must be 1 to 100 characters"));
+    }
+    Ok(name)
+}
+
+fn normalize_email(email: &str) -> Result<String, AppError> {
+    let email = email.trim().to_lowercase();
+    let well_formed = email.split_once('@').is_some_and(|(local, domain)| {
+        !local.is_empty()
+            && !domain.contains('@')
+            && domain.contains('.')
+            && domain.split('.').all(|label| !label.is_empty())
+    });
+    if !well_formed
+        || email.chars().count() > MAX_EMAIL_CHARS
+        || email.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(invalid("email", "Email address is invalid"));
+    }
+    Ok(email)
+}
+
+fn validate_password(password: &str) -> Result<(), AppError> {
+    if !(MIN_PASSWORD_CHARS..=MAX_PASSWORD_CHARS).contains(&password.chars().count()) {
+        return Err(invalid("password", "Password must be 8 to 128 characters"));
+    }
     Ok(())
 }
 
-/// Generate a cryptographically secure random session token and hash it
-pub fn generate_session_token() -> (String, String) {
-    let mut rng = rand::thread_rng();
-    let mut token_bytes = [0u8; SESSION_TOKEN_BYTES];
-    rng.fill(&mut token_bytes).expect("RNG fill");
-    let token_hex = hex_encode(&token_bytes);
-    // Hash the token using SHA-256
-    let mut hasher = Sha256::new();
-    hasher.update(&token_bytes);
-    let hash = hasher.finalize();
-    let token_hash = hex_encode(&hash);
-    (token_hex, token_hash)
+/// Argon2 is CPU-bound, so it runs outside the async worker threads.
+async fn run_blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, AppError> + Send + 'static,
+) -> Result<T, AppError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| AppError::Internal(format!("password task failed: {e}")))?
 }
 
-/// Get current time for session expiry checks
-pub fn now() -> time::OffsetDateTime {
-    time::OffsetDateTime::now_utc()
+async fn hash_password(password: String) -> Result<String, AppError> {
+    run_blocking(move || {
+        Argon2::default()
+            .hash_password(password.as_bytes())
+            .map(|hash| hash.to_string())
+            .map_err(|e| AppError::Internal(format!("password hashing failed: {e}")))
+    })
+    .await
 }
 
-/// Register a new user with workspaces and default categories
+async fn verify_password(password: String, hash: String) -> Result<(), AppError> {
+    run_blocking(move || {
+        let parsed = PasswordHash::new(&hash)
+            .map_err(|e| AppError::Internal(format!("stored password hash is invalid: {e}")))?;
+        Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .map_err(|_| invalid_credentials())
+    })
+    .await
+}
+
+/// The raw token goes only into the cookie; the database stores this hash.
+fn hash_token(token: &str) -> String {
+    hex_encode(&Sha256::digest(token.as_bytes()))
+}
+
+fn generate_session_token() -> Result<String, AppError> {
+    let mut bytes = [0u8; SESSION_TOKEN_BYTES];
+    getrandom::fill(&mut bytes)
+        .map_err(|e| AppError::Internal(format!("secure random failed: {e}")))?;
+    Ok(hex_encode(&bytes))
+}
+
+fn session_expiry(ttl_hours: i64) -> DateTime<Utc> {
+    Utc::now() + Duration::hours(ttl_hours)
+}
+
+/// Creates the user, both workspaces, default categories, and a session
+/// atomically. Returns the raw session token for the cookie.
 pub async fn register(
     pool: &PgPool,
     name: &str,
     email: &str,
-    password: &str,
-) -> Result<(User, Session), AppError> {
-    // Hash the password
-    let password_hash = hash_password(password.as_bytes())?;
+    password: String,
+    ttl_hours: i64,
+) -> Result<(User, Vec<Workspace>, String), AppError> {
+    let name = validate_name(name)?;
+    let email = normalize_email(email)?;
+    validate_password(&password)?;
+    let password_hash = hash_password(password).await?;
+    let token = generate_session_token()?;
 
-    // Begin transaction for atomic user + workspace creation
-    let mut tx = pool.begin().await.map_err(|e| {
-        tracing::error("DB error starting transaction: {}", e);
-        AppError::Internal("Database error during registration".to_string())
-    })?;
-
-    // Create the user
-    let user = users::create(&*tx, name, email, password_hash.clone())
+    // Dropping the transaction on any early return rolls it back.
+    let mut tx = pool
+        .begin()
         .await
-        .map_err(|e| {
-            tx.rollback().await.ok();
-            e
-        })?;
+        .map_err(|e| AppError::Internal(e.to_string()))?;
 
-    // Create Personal workspace for the owner
-    let personal_workspace = workspaces::create_with_owner(
-        &*tx,
-        "Personal",
-        WorkspaceType::Personal,
+    let user = users::create(&mut *tx, name, &email, &password_hash).await?;
+
+    let mut created = Vec::with_capacity(2);
+    for (name, kind) in [
+        ("Pribadi", WorkspaceType::Personal),
+        ("Usaha", WorkspaceType::Business),
+    ] {
+        let workspace = workspaces::create_with_owner(&mut tx, name, kind, user.id).await?;
+        workspaces::create_default_categories(&mut tx, workspace.id, kind).await?;
+        created.push(workspace);
+    }
+
+    sessions::create(
+        &mut *tx,
         user.id,
+        &hash_token(&token),
+        session_expiry(ttl_hours),
     )
-    .await
-    .map_err(|e| {
-        tx.rollback().await.ok();
-        e
-    })?;
+    .await?;
 
-    // Create Business workspace for the owner
-    let business_workspace = workspaces::create_with_owner(
-        &*tx,
-        "Business",
-        WorkspaceType::Business,
-        user.id,
-    )
-    .await
-    .map_err(|e| {
-        tx.rollback().await.ok();
-        e
-    })?;
-
-    // Create default categories for Personal workspace
-    workspaces::create_default_categories(&*tx, personal_workspace.id)
+    tx.commit()
         .await
-        .map_err(|e| {
-            tx.rollback().await.ok();
-            e
-        })?;
+        .map_err(|e| AppError::Internal(e.to_string()))?;
 
-    // Create default categories for Business workspace
-    workspaces::create_default_categories(&*tx, business_workspace.id)
-        .await
-        .map_err(|e| {
-            tx.rollback().await.ok();
-            e
-        })?;
-
-    // Generate session token
-    let (token, token_hash) = generate_session_token();
-    let expires_at = time::OffsetDateTime::now_utc() + time::Duration::hours(168i64);
-
-    let session = sessions::create(&*tx, user.id, token_hash, expires_at)
-        .await
-        .map_err(|e| {
-            tx.rollback().await.ok();
-            e
-        })?;
-
-    tx.commit().await.map_err(|e| {
-        tracing::error("DB error committing transaction: {}", e);
-        AppError::Internal("Database error during registration".to_string())
-    })?;
-
-    let auth_user = AuthUser {
-        id: user.id,
-        name: user.name.clone(),
-        email: user.email.clone(),
-    };
-
-    let workspace_summary = WorkspaceSummary {
-        id: personal_workspace.id,
-        name: personal_workspace.name,
-        r#type: personal_workspace.r#type,
-    };
-
-    Ok((user, session))
+    Ok((user, created, token))
 }
 
-/// Login an existing user
+/// Returns the user and the raw session token for the cookie.
 pub async fn login(
     pool: &PgPool,
     email: &str,
-    password: &str,
-) -> Result<Session, AppError> {
-    // Find user by email
-    let user = users::find_by_email(pool, email)
-        .await
-        .map_err(|e| {
-            tracing::error("DB error finding user: {}", e);
-            AppError::Internal("Database error during login".to_string())
-        })?;
+    password: String,
+    ttl_hours: i64,
+) -> Result<(User, String), AppError> {
+    let email = normalize_email(email).map_err(|_| invalid_credentials())?;
 
-    let user = match user {
-        Some(u) => u,
-        None => return Err(AppError::Unauthorized("Invalid credentials".to_string())),
+    let Some(user) = users::find_by_email(pool, &email).await? else {
+        // Spend the same Argon2 cost so timing does not reveal unknown emails.
+        hash_password(password).await?;
+        return Err(invalid_credentials());
     };
+    verify_password(password, user.password_hash.clone()).await?;
 
-    // Verify password
-    verify_password(password.as_bytes(), &user.password_hash)?;
+    sessions::delete_expired_for_user(pool, user.id).await?;
 
-    // Invalidate any existing sessions for this user to prevent session fixation
-    let _ = sessions::find_by_user_id(pool, user.id).await;
+    let token = generate_session_token()?;
+    sessions::create(
+        pool,
+        user.id,
+        &hash_token(&token),
+        session_expiry(ttl_hours),
+    )
+    .await?;
 
-    // Generate new session token
-    let (_, token_hash) = generate_session_token();
-    let expires_at = time::OffsetDateTime::now_utc() + time::Duration::hours(168i64);
-
-    let session = sessions::create(pool, user.id, token_hash, expires_at)
-        .await
-        .map_err(|e| {
-            tracing::error("DB error creating session: {}", e);
-            AppError::Internal("Database error during login".to_string())
-        })?;
-
-    Ok(session)
+    Ok((user, token))
 }
 
-/// Get the current authenticated user from a session
-pub async fn get_me(pool: &PgPool, token_hash: &str) -> Result<(User, Vec<WorkspaceSummary>), AppError> {
-    // Find session by token hash
-    let session = sessions::find_by_token_hash(pool, token_hash)
-        .await
-        .map_err(|e| {
-            tracing::error("DB error finding session: {}", e);
-            AppError::Internal("Database error".to_string())
-        })?;
+/// Resolves a raw session token to its user, rejecting expired sessions.
+pub async fn authenticate(pool: &PgPool, token: &str) -> Result<User, AppError> {
+    let unauthorized = || AppError::Unauthorized("Invalid or expired session".to_string());
 
-    let session = match session {
-        Some(s) => s,
-        None => return Err(AppError::Unauthorized("Invalid session".to_string())),
-    };
+    let user_id = sessions::touch_active(pool, &hash_token(token))
+        .await?
+        .ok_or_else(unauthorized)?;
+    users::find_by_id(pool, user_id)
+        .await?
+        .ok_or_else(unauthorized)
+}
 
-    // Check if session is expired
-    let now_time = time::OffsetDateTime::now_utc();
-    if session.expires_at < now_time {
-        // Lazily delete expired session
-        let _ = sessions::invalidate(pool, session.id).await;
-        return Err(AppError::Unauthorized("Session expired".to_string()));
+/// Revokes the session. Unknown tokens are fine, so logout is idempotent.
+pub async fn logout(pool: &PgPool, token: &str) -> Result<(), AppError> {
+    sessions::delete_by_token_hash(pool, &hash_token(token)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn email_is_normalized_and_validated() {
+        assert_eq!(normalize_email("  A@X.Com ").unwrap(), "a@x.com");
+        for bad in [
+            "",
+            "a",
+            "@x.com",
+            "a@",
+            "a@x",
+            "a@x..com",
+            "a@b@x.com",
+            "a b@x.com",
+            "a\0@x.com",
+        ] {
+            assert!(normalize_email(bad).is_err(), "{bad:?} must be rejected");
+        }
     }
 
-    // Update last_seen_at
-    let _ = sqlx::query!(
-        "UPDATE sessions SET last_seen_at = now() WHERE id = $1",
-        session.id
-    )
-    .execute(pool)
-    .await;
-
-    // Find user
-    let user = users::find_by_email(pool, &session.user_id.to_string())
-        .await
-        .map_err(|e| {
-            tracing::error("DB error finding user: {}", e);
-            AppError::Internal("Database error".to_string())
-        })?;
-
-    let user = match user {
-        Some(u) => u,
-        None => return Err(AppError::Unauthorized("User not found".to_string())),
-    };
-
-    // Find user's workspaces
-    let workspaces = workspaces::find_by_user_id(pool, user.id).await.map_err(|e| {
-        tracing::error("DB error finding workspaces: {}", e);
-        AppError::Internal("Database error".to_string())
-    })?;
-
-    let workspace_summaries: Vec<WorkspaceSummary> = workspaces
-        .into_iter()
-        .map(|w| WorkspaceSummary {
-            id: w.id,
-            name: w.name,
-            r#type: w.r#type,
-        })
-        .collect();
-
-    Ok((user, workspace_summaries))
-}
-
-/// Refresh session token (extend expiry)
-pub async fn refresh(
-    pool: &PgPool,
-    token_hash: &str,
-) -> Result<Session, AppError> {
-    let session = sessions::find_by_token_hash(pool, token_hash)
-        .await
-        .map_err(|e| {
-            tracing::error("DB error finding session: {}", e);
-            AppError::Internal("Database error".to_string())
-        })?;
-
-    let session = match session {
-        Some(s) => s,
-        None => return Err(AppError::Unauthorized("Invalid session".to_string())),
-    };
-
-    // Check if session is expired
-    let now_time = time::OffsetDateTime::now_utc();
-    if session.expires_at < now_time {
-        let _ = sessions::invalidate(pool, session.id).await;
-        return Err(AppError::Unauthorized("Session expired".to_string()));
+    #[test]
+    fn name_and_password_limits() {
+        assert_eq!(validate_name(" Budi ").unwrap(), "Budi");
+        assert!(validate_name("  ").is_err());
+        assert!(validate_name("a\0b").is_err());
+        assert!(validate_name(&"é".repeat(100)).is_ok());
+        assert!(validate_name(&"a".repeat(101)).is_err());
+        assert!(validate_password("1234567").is_err());
+        assert!(validate_password("12345678").is_ok());
+        assert!(validate_password(&"a".repeat(129)).is_err());
     }
-
-    // Generate new token hash, keep same session id
-    let (_, new_token_hash) = generate_session_token();
-    let expires_at = now_time + time::Duration::hours(168i64);
-
-    sqlx::query!(
-        "UPDATE sessions SET token_hash = $1, expires_at = $2, last_seen_at = now() WHERE id = $3",
-        new_token_hash,
-        expires_at,
-        session.id
-    )
-    .execute(pool)
-    .await
-    .map_err(|e| {
-        tracing::error("DB error refreshing session: {}", e);
-        AppError::Internal("Database error during session refresh".to_string())
-    })?;
-
-    // Return updated session
-    sessions::find_by_token_hash(pool, &new_token_hash)
-        .await
-        .map_err(|e| {
-            tracing::error("DB error finding refreshed session: {}", e);
-            AppError::Internal("Database error".to_string())
-        })?;
-}
-
-/// Log out a user by invalidating their session
-pub async fn logout(pool: &PgPool, token_hash: &str) -> Result<(), AppError> {
-    let session = sessions::find_by_token_hash(pool, token_hash)
-        .await
-        .map_err(|e| {
-            tracing::error("DB error finding session: {}", e);
-            AppError::Internal("Database error".to_string())
-        })?;
-
-    let session = match session {
-        Some(s) => s,
-        None => return Ok(()), // Already logged out - idempotent
-    };
-
-    // Invalidate the session
-    let _ = sessions::invalidate(pool, session.id).await;
-
-    Ok(())
 }

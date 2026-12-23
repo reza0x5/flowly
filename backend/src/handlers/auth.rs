@@ -1,224 +1,161 @@
 use axum::{
-    extract::State,
-    http::{StatusCode, HeaderMap, HeaderValue},
-    response::IntoResponse,
     Json,
+    extract::State,
+    http::{HeaderMap, StatusCode, header},
+    response::IntoResponse,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
+    config::Config,
     errors::AppError,
-    models::{User, AuthUser, WorkspaceSummary, Session},
-    services::auth::{self, generate_session_token},
-    repositories::{users, sessions, workspaces},
+    models::{AuthUser, User, Workspace, WorkspaceSummary},
+    repositories::workspaces,
+    response::ApiResponse,
+    services::auth,
     state::AppState,
 };
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct RegisterPayload {
     pub name: String,
     pub email: String,
     pub password: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct LoginPayload {
     pub email: String,
     pub password: String,
 }
 
-fn cookie_header(token: &str, secure: bool, max_age: i64) -> String {
-    let mut cookie = format!(
-        "token={}; HttpOnly; Path=/; SameSite=Lax; Max-Age={}",
-        token, max_age
-    );
-    if secure {
-        cookie.push_str("; Secure");
-    }
-    cookie
+#[derive(Serialize)]
+pub struct LoginData {
+    pub user: AuthUser,
 }
 
-fn extract_token_hash_from_cookie(cookies: &HeaderMap, _state: &AppState) -> Result<String, AppError> {
-    let cookie_header = cookies.get("cookie")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
+#[derive(Serialize)]
+pub struct AccountData {
+    pub user: AuthUser,
+    pub workspaces: Vec<WorkspaceSummary>,
+}
 
-    for cookie in cookie_header.split(';') {
-        let cookie = cookie.trim();
-        if let Some(rest) = cookie.strip_prefix("token=") {
-            let token = rest.trim();
-            // Compute SHA-256 hash of the token to look up in DB
-            use sha2::{Sha256, Digest};
-            let mut hasher = Sha256::new();
-            hasher.update(token.as_bytes());
-            let hash = hasher.finalize();
-            // Manual hex encoding
-            let token_hash = hash.iter().map(|b| format!("{:02x}", b)).collect();
-            return Ok(token_hash);
+impl From<User> for AuthUser {
+    fn from(user: User) -> Self {
+        Self {
+            id: user.id,
+            name: user.name,
+            email: user.email,
         }
     }
-
-    Err(AppError::Unauthorized("Missing session cookie".to_string()))
 }
 
-/// Register a new user
+impl From<Workspace> for WorkspaceSummary {
+    fn from(workspace: Workspace) -> Self {
+        Self {
+            id: workspace.id,
+            name: workspace.name,
+            r#type: workspace.r#type,
+        }
+    }
+}
+
+impl AccountData {
+    fn new(user: User, workspaces: Vec<Workspace>) -> Self {
+        Self {
+            user: user.into(),
+            workspaces: workspaces.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+fn session_cookie(config: &Config, token: &str, max_age_seconds: i64) -> String {
+    format!(
+        "{}={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age={max_age_seconds}{}",
+        config.session_cookie_name,
+        if config.session_cookie_secure {
+            "; Secure"
+        } else {
+            ""
+        }
+    )
+}
+
+fn login_cookie(config: &Config, token: &str) -> String {
+    session_cookie(config, token, config.session_ttl_hours * 3600)
+}
+
+fn session_token<'a>(headers: &'a HeaderMap, config: &Config) -> Option<&'a str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(name, _)| *name == config.session_cookie_name)
+        .map(|(_, token)| token)
+}
+
 pub async fn register_handler(
     State(state): State<AppState>,
     Json(payload): Json<RegisterPayload>,
 ) -> Result<impl IntoResponse, AppError> {
-    let (user, session) = auth::register(
+    let (user, workspaces, token) = auth::register(
         &state.db,
         &payload.name,
         &payload.email,
-        &payload.password,
+        payload.password,
+        state.config.session_ttl_hours,
     )
     .await?;
 
-    let token = session.token_hash.clone();
-
-    let user_response = serde_json::json!({
-        "id": user.id,
-        "name": user.name,
-        "email": user.email,
-        "created_at": user.created_at,
-        "updated_at": user.updated_at,
-    });
-
-    let workspace_summary = serde_json::json!({
-        "id": "placeholder", // actual workspaces returned in me endpoint
-        "name": "Personal",
-        "type": "personal",
-    });
-
-    let response = serde_json::json!({
-        "success": true,
-        "data": {
-            "user": user_response,
-            "workspaces": [workspace_summary]
-        }
-    });
-
-    let cookie = cookie_header(&token, state.config.session_cookie_secure, state.config.session_ttl_hours * 3600);
-
     Ok((
         StatusCode::CREATED,
-        [(axum::http::header::SET_COOKIE, cookie)],
-        Json(response),
+        [(header::SET_COOKIE, login_cookie(&state.config, &token))],
+        Json(ApiResponse::ok(AccountData::new(user, workspaces))),
     ))
 }
 
-/// Log in an existing user
 pub async fn login_handler(
     State(state): State<AppState>,
     Json(payload): Json<LoginPayload>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = auth::login(&state.db, &payload.email, &payload.password).await?;
-
-    let token = session.token_hash.clone();
-
-    let user = sqlx::query_as!(
-        User,
-        "SELECT id, name, email, password_hash, created_at, updated_at FROM users WHERE id = $1",
-        session.user_id
+    let (user, token) = auth::login(
+        &state.db,
+        &payload.email,
+        payload.password,
+        state.config.session_ttl_hours,
     )
-    .fetch_optional(&state.db)
-    .await
-    .map_err(|e| {
-        tracing::error!("DB error fetching user: {}", e);
-        AppError::Internal(e.to_string())
-    })?;
-
-    let user = user.ok_or_else(|| AppError::Unauthorized("User not found".to_string()))?;
-
-    let user_response = serde_json::json!({
-        "id": user.id,
-        "name": user.name,
-        "email": user.email,
-        "created_at": user.created_at,
-        "updated_at": user.updated_at,
-    });
-
-    let response = serde_json::json!({
-        "success": true,
-        "data": {
-            "user": user_response
-        }
-    });
-
-    let cookie = cookie_header(&token, state.config.session_cookie_secure, state.config.session_ttl_hours * 3600);
+    .await?;
 
     Ok((
-        StatusCode::OK,
-        [(axum::http::header::SET_COOKIE, cookie)],
-        Json(response),
+        [(header::SET_COOKIE, login_cookie(&state.config, &token))],
+        ApiResponse::ok(LoginData { user: user.into() }),
     ))
 }
 
-/// Get the current authenticated user
 pub async fn me_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<impl IntoResponse, AppError> {
-    let token_hash = extract_token_hash_from_cookie(&headers, &state)?;
+) -> Result<ApiResponse<AccountData>, AppError> {
+    let token = session_token(&headers, &state.config)
+        .ok_or_else(|| AppError::Unauthorized("Missing session cookie".to_string()))?;
+    let user = auth::authenticate(&state.db, token).await?;
+    let workspaces = workspaces::find_by_user_id(&state.db, user.id).await?;
 
-    let (user, workspaces) = auth::get_me(&state.db, &token_hash).await?;
-
-    let user_response = serde_json::json!({
-        "id": user.id,
-        "name": user.name,
-        "email": user.email,
-        "created_at": user.created_at,
-        "updated_at": user.updated_at,
-    });
-
-    let workspace_responses: Vec<serde_json::Value> = workspaces
-        .into_iter()
-        .map(|w| serde_json::json!({
-            "id": w.id,
-            "name": w.name,
-            "type": match w.r#type {
-                crate::models::WorkspaceType::Personal => "personal",
-                crate::models::WorkspaceType::Business => "business",
-            }
-        }))
-        .collect();
-
-    let response = serde_json::json!({
-        "success": true,
-        "data": {
-            "user": user_response,
-            "workspaces": workspace_responses
-        }
-    });
-
-    Ok((StatusCode::OK, Json(response)))
+    Ok(ApiResponse::ok(AccountData::new(user, workspaces)))
 }
 
-/// Log out a user
 pub async fn logout_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, AppError> {
-    let token_hash = match extract_token_hash_from_cookie(&headers, &state) {
-        Ok(h) => h,
-        Err(_) => {
-            // No cookie present - still idempotent, just return 204 with clear cookie
-            let cookie = format!("token=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0{}", if state.config.session_cookie_secure { "; Secure" } else { "" });
-            return Ok((
-                StatusCode::NO_CONTENT,
-                [(axum::http::header::SET_COOKIE, cookie)],
-                Json(serde_json::json!({})),
-            ));
-        }
-    };
-
-    auth::logout(&state.db, &token_hash).await?;
-
-    let cookie = format!("token=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0{}", if state.config.session_cookie_secure { "; Secure" } else { "" });
+    if let Some(token) = session_token(&headers, &state.config) {
+        auth::logout(&state.db, token).await?;
+    }
 
     Ok((
         StatusCode::NO_CONTENT,
-        [(axum::http::header::SET_COOKIE, cookie)],
-        Json(serde_json::json!({})),
+        [(header::SET_COOKIE, session_cookie(&state.config, "", 0))],
     ))
 }
