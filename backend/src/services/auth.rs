@@ -10,10 +10,10 @@ use crate::{
     errors::AppError,
     models::{User, Workspace, WorkspaceType},
     repositories::{sessions, users, workspaces},
+    validation::{invalid, validate_name},
 };
 
 const SESSION_TOKEN_BYTES: usize = 32;
-const MAX_NAME_CHARS: usize = 100;
 const MAX_EMAIL_CHARS: usize = 255;
 const MIN_PASSWORD_CHARS: usize = 8;
 const MAX_PASSWORD_CHARS: usize = 128;
@@ -22,26 +22,8 @@ fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn invalid(field: &str, message: &str) -> AppError {
-    AppError::Validation {
-        message: message.to_string(),
-        details: Some(serde_json::json!({ "field": field })),
-    }
-}
-
 fn invalid_credentials() -> AppError {
     AppError::Unauthorized("Invalid credentials".to_string())
-}
-
-fn validate_name(name: &str) -> Result<&str, AppError> {
-    let name = name.trim();
-    if name.is_empty()
-        || name.chars().count() > MAX_NAME_CHARS
-        || name.chars().any(char::is_control)
-    {
-        return Err(invalid("name", "Name must be 1 to 100 characters"));
-    }
-    Ok(name)
 }
 
 fn normalize_email(email: &str) -> Result<String, AppError> {

@@ -59,7 +59,7 @@ Uang yang pindah dari usaha ke pribadi dicatat dua kali: "Ambilan Pemilik" di Us
 
 ## API
 
-Semua di bawah `/api/v1`. Auth dan health sudah selesai.
+Semua di bawah `/api/v1`. Semua sudah jadi kecuali `summary`.
 
 | Method | Path | Fungsi |
 | --- | --- | --- |
@@ -91,7 +91,7 @@ Tombol "Catat" dan pemilih Pribadi/Usaha selalu terlihat. Astro statis dengan Ty
 
 Skema database, konfigurasi, auth, CSRF, health, dan image Docker.
 
-### 1. API inti
+### 1. API inti: selesai
 
 Workspace, akun, kategori, dan transaksi.
 

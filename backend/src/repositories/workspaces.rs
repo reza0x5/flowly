@@ -111,3 +111,23 @@ pub async fn create_default_categories(
 
     Ok(())
 }
+
+pub async fn is_member(pool: &PgPool, workspace_id: Uuid, user_id: Uuid) -> Result<bool, AppError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2)",
+    )
+    .bind(workspace_id)
+    .bind(user_id)
+    .fetch_one(pool)
+    .await?)
+}
+
+pub async fn rename(pool: &PgPool, workspace_id: Uuid, name: &str) -> Result<Workspace, AppError> {
+    Ok(sqlx::query_as(
+        "UPDATE workspaces SET name = $2, updated_at = now() WHERE id = $1 RETURNING id, name, type, currency, created_at, updated_at",
+    )
+    .bind(workspace_id)
+    .bind(name)
+    .fetch_one(pool)
+    .await?)
+}

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     config::Config,
     errors::AppError,
+    extract::{ApiJson, CurrentUser, session_token},
     models::{AuthUser, User, Workspace, WorkspaceSummary},
     repositories::workspaces,
     response::ApiResponse,
@@ -85,20 +86,9 @@ fn login_cookie(config: &Config, token: &str) -> String {
     session_cookie(config, token, config.session_ttl_hours * 3600)
 }
 
-fn session_token<'a>(headers: &'a HeaderMap, config: &Config) -> Option<&'a str> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == config.session_cookie_name)
-        .map(|(_, token)| token)
-}
-
 pub async fn register_handler(
     State(state): State<AppState>,
-    Json(payload): Json<RegisterPayload>,
+    ApiJson(payload): ApiJson<RegisterPayload>,
 ) -> Result<impl IntoResponse, AppError> {
     let (user, workspaces, token) = auth::register(
         &state.db,
@@ -118,7 +108,7 @@ pub async fn register_handler(
 
 pub async fn login_handler(
     State(state): State<AppState>,
-    Json(payload): Json<LoginPayload>,
+    ApiJson(payload): ApiJson<LoginPayload>,
 ) -> Result<impl IntoResponse, AppError> {
     let (user, token) = auth::login(
         &state.db,
@@ -136,11 +126,8 @@ pub async fn login_handler(
 
 pub async fn me_handler(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    CurrentUser(user): CurrentUser,
 ) -> Result<ApiResponse<AccountData>, AppError> {
-    let token = session_token(&headers, &state.config)
-        .ok_or_else(|| AppError::Unauthorized("Missing session cookie".to_string()))?;
-    let user = auth::authenticate(&state.db, token).await?;
     let workspaces = workspaces::find_by_user_id(&state.db, user.id).await?;
 
     Ok(ApiResponse::ok(AccountData::new(user, workspaces)))

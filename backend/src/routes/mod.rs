@@ -2,14 +2,17 @@ use axum::{
     Router,
     extract::DefaultBodyLimit,
     middleware::from_fn_with_state,
-    routing::{get, post},
+    routing::{get, patch, post, put},
 };
 use tower_http::trace::TraceLayer;
 
 use crate::{
     handlers::{
+        accounts,
         auth::{login_handler, logout_handler, me_handler, register_handler},
+        categories,
         health::health,
+        transactions, workspaces,
     },
     middleware::auth::csrf::csrf_middleware,
     state::AppState,
@@ -32,5 +35,30 @@ fn api_routes(state: &AppState) -> Router<AppState> {
         .route("/auth/login", post(login_handler))
         .route("/auth/logout", post(logout_handler))
         .route("/auth/me", get(me_handler))
+        .route("/workspaces/{workspace_id}", patch(workspaces::rename))
+        .route(
+            "/workspaces/{workspace_id}/accounts",
+            get(accounts::list).post(accounts::create),
+        )
+        .route(
+            "/workspaces/{workspace_id}/accounts/{id}",
+            patch(accounts::update),
+        )
+        .route(
+            "/workspaces/{workspace_id}/categories",
+            get(categories::list).post(categories::create),
+        )
+        .route(
+            "/workspaces/{workspace_id}/categories/{id}",
+            patch(categories::update),
+        )
+        .route(
+            "/workspaces/{workspace_id}/transactions",
+            get(transactions::list).post(transactions::create),
+        )
+        .route(
+            "/workspaces/{workspace_id}/transactions/{id}",
+            put(transactions::replace).delete(transactions::delete),
+        )
         .layer(from_fn_with_state(state.clone(), csrf_middleware))
 }

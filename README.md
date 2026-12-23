@@ -12,7 +12,8 @@ transaction history.
 
 **Current status:** the foundation is done: database schema, configuration,
 registration, login, logout, `/auth/me`, CSRF protection, and health check.
-Account, category, transaction, and summary APIs and the UI are not built yet.
+The workspace, account, category, and transaction APIs are done too (see the
+API table in the plan). The summary API and the UI are not built yet.
 
 ## Stack
 
